@@ -20,6 +20,7 @@
 | 5 | 배경 상태 | 초록 / 마젠타 / 이미 투명 / 판별 불가를 정답대로 | 요구 | 알파가 전부 255인 RGBA, 가짜 체커보드, 흰 배경 | 구현 · test_background_kinds, test_unknown_background_fails(판별 불가는 error, 종료 코드 1). 판별에 쓰는 값은 선례와 잠정 |
 | 6 | 빈 픽셀 | 투명 입력의 bbox·분리에서 `alpha < 16`은 빈 것 | 확정 [S2] (키잉 결과에는 선례) | 알파 1~15 안개가 두 칸을 이음 | 구현 · test_faint_haze_does_not_join_cells |
 | 43 | 한 칸에 인물 하나 | 한 칸에서 `max(120px, 가장 큰 덩어리의 20%)` 이상인 덩어리가 둘 이상이면 WARN(`several_figures`) | 선례 [S52] (숫자만 가져옴. 거기서는 프레임 수를 알 때 씨앗을 고르는 값이고, 칸을 경고하는 데 쓰는 것은 natjang의 선택) | 떨어진 파츠 15개를 둔 그림(투명·초록), 4x4 시트를 2x2로 읽기. 작은 떨어진 물건 하나는 경고하지 않아야 함 | 일부 · test_parts_sheet_does_not_pass, test_wrong_grid_shows_two_figures_in_a_cell, test_one_figure_with_a_small_loose_part_is_not_a_parts_sheet. 큰 조각 하나에 작은 조각들, 조각마다 한 칸인 추정 격자는 놓침 |
+| 46 | 다른 인물이 섞인 프레임 | 행의 프레임마다, 그 행의 중앙값 색 분포와의 차이(히스토그램 L1, 0~2)를 `rows.*.colour_l1_to_median`으로 보고만 함. 판정·경고 없음. 불투명 화소가 있는 프레임이 3장 미만이거나 겹치는 색이 없으면 값 없음 | 잠정. 색 거리의 문턱으로 쓸 출처를 찾지 못함. 문턱 없이 값만 보고하는 방식은 [S16](`colour_l1_to_median`). 시트 전체가 아니라 행마다 재는 것은 natjang의 선택 | 옷 색이 다른 인물 한 장, 8장 중 두 장(값이 커야 함), 옷이 같고 머리 모양만 다른 인물(색으로는 갈리지 않는 한계), 정상 인물에 큰 이펙트(값이 커지는 한계) | 보고만 · test_other_colours_stand_out_but_do_not_decide, test_two_wrong_frames_both_stand_out, test_same_outfit_other_head_is_not_told_apart, test_a_big_effect_reads_high_too, test_gaps_and_short_rows |
 
 ### 매트(배경 제거)
 

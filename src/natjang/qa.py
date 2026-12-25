@@ -79,12 +79,33 @@ def stride_pair(count: int, cadence: str) -> tuple[int, int]:
     return (start, start + half)
 
 
+def colour_to_median(by_col: dict[int, np.ndarray]) -> dict[str, float]:
+    """For each frame of a row, the colour L1 distance (0 to 2) to the row's median histogram.
+
+    The measure is agent-sprite-forge's ``colour_l1_to_median``, which has no cut-off, so the
+    values are reported and never judged. Below three drawn frames there is no majority to
+    compare with, and nothing is reported.
+    """
+    histograms = {col: colour_histogram(view) for col, view in sorted(by_col.items())}
+    histograms = {col: h for col, h in histograms.items() if h.any()}  # no solid pixel, no colour
+    if len(histograms) < 3:
+        return {}
+    median = np.median(np.stack(list(histograms.values())), axis=0)
+    if not median.any():  # no colour that most frames share: nothing to measure from
+        return {}
+    median /= float(median.sum())
+    return {str(col): round(float(np.abs(h - median).sum()), 4) for col, h in histograms.items()}
+
+
 def check_row(name: str, views: list[np.ndarray], cols: list[int], motion: str, cadence: str) -> tuple[dict, list[dict]]:
     """``views[i]`` is the frame of column ``cols[i]``."""
     by_col = dict(zip(cols, views))
     count = max(cols) + 1 if cols else 0
     findings: list[dict] = []
     row: dict = {"warn": False}
+    apart = colour_to_median(by_col)
+    if apart:
+        row["colour_l1_to_median"] = apart  # keyed by column, so a gap stays a gap
 
     for label, pair in (("diff_0_1", (0, 1)), ("diff_0_2", (0, 2))):
         if pair[0] in by_col and pair[1] in by_col:

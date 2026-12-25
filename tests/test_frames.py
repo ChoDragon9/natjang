@@ -5,7 +5,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 import synth
-from natjang import segment
+from natjang import limits, segment
 
 
 def test_grid_is_detected(run, good):
@@ -171,3 +171,78 @@ def test_shrinking_is_said_and_does_not_decide(run, good):
     assert notes and notes[0]["level"] == "note"
     same = run(synth.sheet(good), "--grid", "4x4")
     assert "downscaled" not in same.codes
+
+
+RED = dict(body=(190, 40, 40), near=(30, 120, 60), far=(20, 80, 40))
+
+
+def _first_row(result):
+    return list(result.item["rows"].values())[0]
+
+
+def test_other_colours_stand_out_but_do_not_decide(run, good):
+    mixed = [list(row) for row in good]
+    mixed[0][2] = synth.character(-1, **RED)
+    result = run(synth.sheet(mixed), "--grid", "4x4", command="inspect")
+    clean = run(synth.sheet(good), "--grid", "4x4", command="inspect")
+    values = _first_row(result)["colour_l1_to_median"]
+    assert max(values, key=values.get) == "2"
+    assert values["2"] > 4 * max(v for col, v in values.items() if col != "2")
+    assert result.code == clean.code
+    assert sorted(result.codes) == sorted(clean.codes)
+    assert [r["warn"] for r in result.item["rows"].values()] == [r["warn"] for r in clean.item["rows"].values()]
+
+
+def test_two_wrong_frames_both_stand_out(run):
+    row = synth.walk_cycle() + synth.walk_cycle()
+    row[2] = row[6] = synth.character(-1, **RED)
+    values = _first_row(run(synth.sheet([row]), "--grid", "8x1", command="inspect"))["colour_l1_to_median"]
+    others = max(v for col, v in values.items() if col not in ("2", "6"))
+    assert min(values["2"], values["6"]) > 4 * others
+
+
+def test_nothing_in_common_reads_near_two(run):
+    other = synth.character(1, body=(250, 250, 40), near=(40, 250, 250), far=(250, 40, 250))
+    flat = Image.new("RGBA", other.size, (20, 20, 20, 255))
+    flat.putalpha(other.getchannel("A"))
+    values = _first_row(run(synth.sheet([synth.walk_cycle()[:3] + [flat]]), "--grid", "4x1",
+                            command="inspect"))["colour_l1_to_median"]
+    assert values["3"] > 1.9
+
+
+def test_same_outfit_other_head_is_not_told_apart(run, good):
+    """A known limit: colour says nothing about the face."""
+    mixed = [list(row) for row in good]
+    other = synth.character(-1)
+    ImageDraw.Draw(other).polygon([(100, 70), (128, 40), (156, 70)], fill=(230, 180, 140, 255))  # another head shape
+    mixed[0][2] = other
+    values = _first_row(run(synth.sheet(mixed), "--grid", "4x4", command="inspect"))["colour_l1_to_median"]
+    assert values["2"] < limits.DUP_COLOUR_L1.value
+
+
+def test_a_big_effect_reads_high_too(run):
+    """A known limit: the same character behind a large effect."""
+    row = synth.walk_cycle()
+    ImageDraw.Draw(row[1]).pieslice([20, 30, 236, 246], -60, 60, fill=(120, 230, 255, 255))
+    values = _first_row(run(synth.sheet([row]), "--grid", "4x1", "--motion", "attack",
+                            command="inspect"))["colour_l1_to_median"]
+    assert values["1"] > 0.5
+
+
+def test_gaps_and_short_rows(run):
+    a, b = synth.character(1), synth.character(-1)
+    gap = run(synth.sheet([[a, None, b, a]]), "--grid", "4x1", command="inspect")
+    assert sorted(_first_row(gap)["colour_l1_to_median"]) == ["0", "2", "3"]
+    pair = run(synth.sheet([[a, b]]), "--grid", "2x1", command="inspect")
+    assert "colour_l1_to_median" not in _first_row(pair)
+
+
+def test_no_shared_colour_gives_no_value(run):
+    shape = synth.character(1)
+    cells = []
+    for colour in ((250, 20, 20), (20, 250, 20), (20, 20, 250)):
+        flat = Image.new("RGBA", shape.size, colour + (255,))
+        flat.putalpha(shape.getchannel("A"))
+        cells.append(flat)
+    result = run(synth.sheet([cells], background=None), "--grid", "3x1", command="inspect")
+    assert "colour_l1_to_median" not in _first_row(result)
