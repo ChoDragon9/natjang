@@ -67,7 +67,8 @@ def build_parser() -> Parser:
     shared.add_argument("input", help="PNG/JPEG/WebP 파일, 폴더, zip")
     shared.add_argument("--grid", type=_grid, help="열x행 (생략하면 감지)")
     shared.add_argument("--frames", type=_ranged(int, 1, 4096), help="그림이 있어야 할 칸 수")
-    shared.add_argument("--motion", choices=("walk", "idle", "attack", "other"), default="walk")
+    shared.add_argument("--motion", choices=("walk", "idle", "attack", "other", "turn"), default="walk",
+                        help="turn: 열마다 방향이 다른 시트 (흐림을 비교하지 않음)")
     shared.add_argument("--cadence", choices=("contact", "neutral"), default="contact",
                         help="walk의 0번 프레임이 접지(contact)인지 중립(neutral)인지")
     shared.add_argument("--key", choices=("auto", "green", "magenta", "transparent"), default="auto")

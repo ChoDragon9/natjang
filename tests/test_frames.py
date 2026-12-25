@@ -332,3 +332,29 @@ def test_flat_art_and_see_through_frames_are_named(run):
                  "--fade-warn", "0.85", command="inspect")
     note = next(w for w in result.payload["warnings"] if w["code"] == "fade_unjudged")
     assert note["value"]["frames"] == ["3"] and "3" not in _first_row(result)["sharpness_to_median"]
+
+
+def test_direction_columns_are_not_compared_when_declared(run):
+    """A view with little detail reads as faded; turn says so, and so also misses a truly blurred view."""
+    plain_back = synth.character(0)  # a view with no inner pattern
+    row = [_textured(1), _textured(0, lift=4), plain_back, _textured(-1)]
+    args = ("--grid", "4x1", "--fade-warn", "0.85")
+    assert "faded_frame" in run(synth.sheet([row]), *args, "--motion", "other", command="inspect").codes
+    turned = run(synth.sheet([row]), *args, "--motion", "turn", command="inspect")
+    assert "faded_frame" not in turned.codes and "fade_unjudged" in turned.codes
+    assert "sharpness_to_median" not in _first_row(turned)
+    row = [_textured(1), _textured(0, lift=4), _blurred(_textured(-1)), _textured(0, lift=4)]
+    lost = run(synth.sheet([row]), *args, "--motion", "turn", command="inspect")
+    assert "faded_frame" not in lost.codes and "fade_unjudged" in lost.codes
+
+
+def test_turn_still_catches_a_repeated_direction(run):
+    row = [_textured(1), _textured(1), _textured(-1), synth.character(0)]
+    assert "near_duplicate" in run(synth.sheet([row]), "--grid", "4x1", "--motion", "turn", command="inspect").codes
+
+
+def test_process_accepts_turn(run):
+    row = [_textured(1), _textured(0, lift=4), _textured(-1), synth.character(0)]
+    result = run(synth.sheet([row]), "--grid", "4x1", "--motion", "turn")
+    assert result.code in (0, 3)
+    assert '"turn"' in (result.out / "manifest.json").read_text(encoding="utf-8")

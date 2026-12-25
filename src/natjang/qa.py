@@ -166,10 +166,15 @@ def check_row(name: str, views: list[np.ndarray], cols: list[int], motion: str, 
         elif alike:
             findings.append(finding("near_duplicate", f"{name}행: {i}번과 {j}번 프레임이 거의 같습니다.",
                                     value=value, limit=limits.DUP_IOU, next_action="그 행을 다시 생성하세요."))
-    sharp = sharpness_to_median(sources)
+    turn = motion == "turn"  # each column is another view, with its own amount of detail
+    sharp = {} if turn else sharpness_to_median(sources)
     if sharp:
         row["sharpness_to_median"] = sharp
-    if fade_warn is not None:
+    if fade_warn is not None and turn:
+        findings.append(finding(
+            "fade_unjudged", f"{name}행: 열마다 방향이 다른 시트(--motion turn)라 흐림을 비교하지 않았습니다. 흐린 장이 있어도 경고하지 않습니다.",
+            level="note", value={"row": name}, next_action="strip.png를 눈으로 확인하세요."))
+    elif fade_warn is not None:
         low = {col: value for col, value in sharp.items() if value < fade_warn}
         skipped = [str(col) for col in sorted(sources) if str(col) not in sharp]
         if skipped:
