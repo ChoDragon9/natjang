@@ -61,6 +61,7 @@ POSE_BLOB_MIN = Limit(120, "precedent", "sprite-gen component seed area in px (S
 # watermark
 MARK_SCORE = Limit(0.35, "precedent", "GeminiWatermarkTool kDetectionThreshold (S25)")
 MARK_SNAP = Limit(0.60, "precedent", "GeminiWatermarkTool snap confidence; also gates --remove-mark (S25)")
+MARK_MIN_SIDE = Limit(168, "precedent", "smallest side in the Gemini size list kept by gemini-watermark-remover, 792x168 (S53)")
 MARK_CANDIDATE = Limit(0.60, "provisional", "no source for a free search; listed as a candidate only")
 
 # output

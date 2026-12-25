@@ -2,10 +2,11 @@
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 import synth
 from natjang import limits, segment
+from natjang.cli import main
 
 
 def test_grid_is_detected(run, good):
@@ -246,3 +247,88 @@ def test_no_shared_colour_gives_no_value(run):
         cells.append(flat)
     result = run(synth.sheet([cells], background=None), "--grid", "3x1", command="inspect")
     assert "colour_l1_to_median" not in _first_row(result)
+
+
+def _textured(lead, **kwargs):
+    """A walk frame with inner detail, so there is something to lose."""
+    figure = synth.character(lead, **kwargs)
+    draw = ImageDraw.Draw(figure)
+    lift = kwargs.get("lift", 0)
+    for y in range(110 - lift, 156 - lift, 8):
+        for x in range(106, 150, 8):
+            draw.rectangle([x, y, x + 3, y + 3], fill=(240, 210, 60, 255))
+    return figure
+
+
+def _blurred(image, radius=1.2):
+    return image.filter(ImageFilter.GaussianBlur(radius))
+
+
+def _walk8():
+    return [_textured(1), _textured(0, lift=4), _textured(-1), _textured(0, lift=4)] * 2
+
+
+def test_every_other_frame_faded_is_reported_and_warns_only_when_asked(run):
+    row = [_blurred(cell) if i % 2 else cell for i, cell in enumerate(_walk8())]
+    plain = run(synth.sheet([row]), "--grid", "8x1", command="inspect")
+    values = _first_row(plain)["sharpness_to_median"]
+    assert max(values[str(i)] for i in (1, 3, 5, 7)) < 0.85 < 1 <= min(values[str(i)] for i in (0, 2, 4, 6))
+    assert "faded_frame" not in plain.codes
+    asked = run(synth.sheet([row]), "--grid", "8x1", "--fade-warn", "0.85", command="inspect")
+    warning = next(w for w in asked.payload["warnings"] if w["code"] == "faded_frame")
+    assert asked.code == 3 and sorted(warning["value"]["frames"]) == ["1", "3", "5", "7"]
+
+
+def test_one_faded_frame_and_a_clean_row(run):
+    row = _walk8()
+    clean = run(synth.sheet([row]), "--grid", "8x1", "--motion", "other", "--fade-warn", "0.85", command="inspect")
+    assert "faded_frame" not in clean.codes and not _first_row(clean)["warn"]
+    row[5] = _blurred(row[5])
+    one = run(synth.sheet([row]), "--grid", "8x1", "--motion", "other", "--fade-warn", "0.85", command="inspect")
+    warning = next(w for w in one.payload["warnings"] if w["code"] == "faded_frame")
+    assert list(warning["value"]["frames"]) == ["5"] and _first_row(one)["warn"]
+
+
+def test_process_takes_the_fade_option_too(run):
+    row = [_textured(1), _blurred(_textured(0, lift=4)), _textured(-1), _textured(0, lift=4)]
+    assert "faded_frame" in run(synth.sheet([row]), "--grid", "4x1", "--fade-warn", "0.85").codes
+
+
+def test_fade_that_cannot_be_judged_is_said(run):
+    result = run(synth.sheet([[_textured(1), _blurred(_textured(-1))]]), "--grid", "2x1", "--fade-warn", "0.85",
+                 command="inspect")
+    assert "fade_unjudged" in result.codes and "faded_frame" not in result.codes
+    assert "sharpness_to_median" not in _first_row(result)
+
+
+@pytest.mark.parametrize("value", ["0", "1.5", "-1", "nan", "soft"])
+def test_fade_option_refuses_bad_numbers(tmp_path, capsys, value):
+    source = synth.save(synth.sheet([synth.walk_cycle()]), tmp_path / "sheet.png")
+    with pytest.raises(SystemExit) as stop:
+        main(["inspect", str(source), f"--fade-warn={value}", "--json"])
+    assert stop.value.code == 2
+    capsys.readouterr()
+
+
+def test_mostly_faded_row_is_not_caught(run):
+    """A known limit: with more than half blurred, the middle value is a blurred one."""
+    row = [_blurred(cell) if i < 5 else cell for i, cell in enumerate(_walk8())]
+    result = run(synth.sheet([row]), "--grid", "8x1", "--motion", "other", "--fade-warn", "0.85", command="inspect")
+    values = _first_row(result)["sharpness_to_median"]
+    assert "faded_frame" not in result.codes and min(values[str(i)] for i in (5, 6, 7)) > 1.5
+
+
+def test_flat_art_and_see_through_frames_are_named(run):
+    flat = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    ImageDraw.Draw(flat).rectangle([80, 60, 175, 209], fill=(200, 40, 40, 255))
+    result = run(synth.sheet([[flat] * 4], background=None), "--grid", "4x1", "--motion", "other",
+                 "--fade-warn", "0.85", command="inspect")
+    assert "fade_unjudged" in result.codes and "sharpness_to_median" not in _first_row(result)
+    row = [_textured(1), _textured(0, lift=4), _textured(-1), _textured(0, lift=4)]
+    ghost = np.array(row[3])
+    ghost[..., 3] = (ghost[..., 3] * 0.4).astype(np.uint8)
+    row[3] = Image.fromarray(ghost)
+    result = run(synth.sheet([row], background=None), "--grid", "4x1", "--motion", "other",
+                 "--fade-warn", "0.85", command="inspect")
+    note = next(w for w in result.payload["warnings"] if w["code"] == "fade_unjudged")
+    assert note["value"]["frames"] == ["3"] and "3" not in _first_row(result)["sharpness_to_median"]

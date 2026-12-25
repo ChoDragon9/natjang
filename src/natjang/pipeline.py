@@ -31,6 +31,7 @@ class Options:
     directions: list[str] | None = None
     fps: float = limits.DEFAULT_FPS.value
     remove_mark: bool = False
+    fade_warn: float | None = None
     quality: int = 85
     lossless: bool = False
 
@@ -66,11 +67,19 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
     """Return (keyed sheet, mark info, footprint, findings)."""
     mark = watermark.find(rgba)
     keyed = chroma.key_out(rgba, background)
-    if mark is None:
-        other = watermark.find_elsewhere(rgba)
-        candidate = None if other is None else {"box": other.box, "score": round(other.score, 3),
-                                               "note": "출처 있는 문턱이 없어 판정하지 않은 후보"}
-        return keyed, candidate, None, []
+    short_side = min(rgba.shape[:2])
+    small = short_side < limits.MARK_MIN_SIDE.value  # no listed Gemini output is this small
+    if mark is None or small:
+        other = mark or watermark.find_elsewhere(rgba)
+        if other is None:
+            return keyed, None, None, []
+        candidate = {"box": other.box, "score": round(other.score, 3),
+                     "note": "작은 그림이라 판정하지 않은 후보" if small else "출처 있는 문턱이 없어 판정하지 않은 후보"}
+        notes = [finding("mark_on_small_image",
+                         f"짧은 변이 {short_side}px인 그림에서 별 모양이 보였지만 판정하지 않았고 지우지도 않았습니다.",
+                         level="note", value=candidate, limit=limits.MARK_MIN_SIDE,
+                         next_action="잘라낸 조각이라면 원본 전체를 검수하세요.")] if mark else []
+        return keyed, candidate, None, notes
     mask = watermark.footprint(mark, rgba.shape[:2])
     restored = watermark.unblend(rgba, mark)
     uncertain = remove and mark.score < limits.MARK_SNAP.value  # removing a false match damages art
@@ -287,8 +296,9 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
             continue
         name = directions[r]
         row_cols = [m.frame.col for m in row_items]
-        report, row_findings = qa.check_row(name, [views[(r, c)] for c in row_cols], row_cols,
-                                            options.motion, options.cadence)
+        report, row_findings = qa.check_row(
+            name, [views[(r, c)] for c in row_cols], row_cols, options.motion, options.cadence,
+            {frame.col: frame.rgba for frame in frames if frame.row == r}, options.fade_warn)
         report["heights"] = [m.height for m in row_items]
         if report.get("stride_check") == "undetermined":
             row_findings.append(finding(

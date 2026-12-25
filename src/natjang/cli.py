@@ -79,6 +79,8 @@ def build_parser() -> Parser:
                         help="그 열의 프레임 높이를 같은 행 첫 프레임에 맞춤")
     shared.add_argument("--directions", type=lambda t: [v.strip() for v in t.split(",") if v.strip()],
                         help="행 순서, 예: S,W,E,N")
+    shared.add_argument("--fade-warn", type=_ranged(float, 0.01, 1), metavar="N",
+                        help="행 중앙값 대비 선명도가 N보다 낮은 프레임을 경고 (기본값 없음)")
     shared.add_argument("--fps", type=_ranged(float, 1, 50), default=float(limits.DEFAULT_FPS.value))
     shared.add_argument("--max-files", type=_ranged(int, 1, 100000))
     shared.add_argument("--max-mb", type=_ranged(int, 1, 65536))
@@ -106,7 +108,7 @@ def _options(args) -> pipeline.Options:
     return pipeline.Options(
         grid=args.grid, frames=args.frames, motion=args.motion, cadence=args.cadence, key=args.key,
         preset=args.preset, cell=args.cell, padding=args.padding, anchor_x=args.anchor_x,
-        match_height=args.match_height, directions=args.directions, fps=args.fps,
+        match_height=args.match_height, directions=args.directions, fps=args.fps, fade_warn=args.fade_warn,
         remove_mark=getattr(args, "remove_mark", False), quality=getattr(args, "q", 85),
         lossless=getattr(args, "lossless", False))
 

@@ -3,6 +3,7 @@
 import json
 
 import numpy as np
+import pytest
 from PIL import Image
 
 import synth
@@ -59,3 +60,17 @@ def test_clean_sheet_has_no_mark_warning_and_never_claims_unmarked(run, good):
     assert "gemini_mark" not in result.codes
     text = json.dumps(result.payload, ensure_ascii=False)
     assert "워터마크 없" not in text and "no watermark" not in text.lower()
+
+
+@pytest.mark.parametrize("height, judged", [(167, False), (168, True)])
+def test_mark_on_a_small_image_is_listed_only(run, height, judged):
+    """No listed Gemini output is narrower than 168px, so a star there is taken for artwork."""
+    image, (x, y, size) = synth.add_mark(Image.new("RGBA", (768, height), synth.MAGENTA + (255,)))
+    image.alpha_composite(synth.walk_cycle(128)[0], (40, 10))
+    result = run(image, "--grid", "1x1", "--remove-mark", "--lossless")
+    assert ("gemini_mark_removed" in result.codes) is judged
+    assert result.item["watermark_removed"] is judged
+    assert ("mark_on_small_image" in result.codes) is not judged
+    if not judged:
+        assert result.item["watermark"] is None and result.item["watermark_candidate"]["box"] == [x, y, size, size]
+        assert "gemini_mark" not in result.codes

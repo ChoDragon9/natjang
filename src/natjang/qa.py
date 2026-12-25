@@ -97,8 +97,39 @@ def colour_to_median(by_col: dict[int, np.ndarray]) -> dict[str, float]:
     return {str(col): round(float(np.abs(h - median).sum()), 4) for col, h in histograms.items()}
 
 
-def check_row(name: str, views: list[np.ndarray], cols: list[int], motion: str, cadence: str) -> tuple[dict, list[dict]]:
-    """``views[i]`` is the frame of column ``cols[i]``."""
+def sharpness(rgba: np.ndarray) -> float | None:
+    """Variance of the 4-neighbour Laplacian of luma over the figure's interior.
+
+    Laplacian-based measures did best under normal conditions in Pertuz et al. 2013, and are the
+    most sensitive to noise. The silhouette edge is left out, so only detail inside counts.
+    """
+    padded = np.pad(rgba, ((1, 1), (1, 1), (0, 0)))
+    solid = padded[..., 3] >= 128
+    inner = solid.copy()
+    for dy, dx in np.ndindex(3, 3):
+        inner &= np.roll(solid, (dy - 1, dx - 1), axis=(0, 1))
+    if int(inner.sum()) < limits.TINY_CELL_PIXELS.value:
+        return None
+    luma = padded[..., :3].astype(np.float64) @ np.array([0.299, 0.587, 0.114])  # ITU-R BT.601
+    laplacian = sum(np.roll(luma, shift, axis) for shift in (1, -1) for axis in (0, 1)) - 4 * luma
+    return float(laplacian[inner].var())
+
+
+def sharpness_to_median(by_col: dict[int, np.ndarray]) -> dict[str, float]:
+    """Each frame's sharpness over the middle value of its row. 1.0 is the row's usual."""
+    values = {col: sharpness(frame) for col, frame in sorted(by_col.items())}
+    values = {col: value for col, value in values.items() if value is not None}
+    if len(values) < 3:
+        return {}
+    middle = float(np.median(list(values.values())))
+    if middle <= 0:  # flat art: there is no detail to lose
+        return {}
+    return {str(col): round(value / middle, 3) for col, value in values.items()}
+
+
+def check_row(name: str, views: list[np.ndarray], cols: list[int], motion: str, cadence: str,
+              sources: dict[int, np.ndarray], fade_warn: float | None = None) -> tuple[dict, list[dict]]:
+    """``views[i]`` is the frame of column ``cols[i]``; ``sources`` holds the frames before resizing."""
     by_col = dict(zip(cols, views))
     count = max(cols) + 1 if cols else 0
     findings: list[dict] = []
@@ -135,5 +166,22 @@ def check_row(name: str, views: list[np.ndarray], cols: list[int], motion: str, 
         elif alike:
             findings.append(finding("near_duplicate", f"{name}행: {i}번과 {j}번 프레임이 거의 같습니다.",
                                     value=value, limit=limits.DUP_IOU, next_action="그 행을 다시 생성하세요."))
-    row["warn"] = bool(findings)
+    sharp = sharpness_to_median(sources)
+    if sharp:
+        row["sharpness_to_median"] = sharp
+    if fade_warn is not None:
+        low = {col: value for col, value in sharp.items() if value < fade_warn}
+        skipped = [str(col) for col in sorted(sources) if str(col) not in sharp]
+        if skipped:
+            findings.append(finding(
+                "fade_unjudged",
+                f"{name}행: {', '.join(skipped)}번 열(0부터)은 흐림을 재지 못했습니다. 잴 수 있는 프레임이 3장 미만이거나, "
+                "불투명한 안쪽 화소가 64개 미만이거나, 그림에 무늬가 없는 경우입니다.",
+                level="note", value={"row": name, "frames": skipped}, next_action="strip.png를 눈으로 확인하세요."))
+        if low:
+            findings.append(finding(
+                "faded_frame", f"{name}행: {', '.join(low)}번 열(0부터)이 --fade-warn {fade_warn} 보다 흐립니다.",
+                value={"row": name, "frames": low, "fade_warn": fade_warn},
+                next_action="strip.png에서 그 프레임이 뭉개졌는지 확인하고, 그렇다면 그 행을 다시 만드세요."))
+    row["warn"] = any(item["level"] != "note" for item in findings)
     return row, findings
