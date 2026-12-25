@@ -70,10 +70,8 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
         return keyed, candidate, None, []
     mask = watermark.footprint(mark, rgba.shape[:2])
     restored = watermark.unblend(rgba, mark)
-    if background.key is not None:  # fill only what the reverse blend leaves close to the backdrop
-        near = np.linalg.norm(restored[..., :3].astype(np.float32) - background.key, axis=2) \
-            <= limits.KEYLIKE_DISTANCE.value
-        restored[..., :3][mask & near] = np.round(background.key).astype(np.uint8)
+    uncertain = remove and mark.score < limits.MARK_SNAP.value  # removing a false match damages art
+    remove = remove and not uncertain
     keyed_restored = chroma.key_out(restored, background)
     art = segment.art_mask(keyed_restored)
     # art under the mark: solid pixels inside it that continue outside it
@@ -89,6 +87,10 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
         else "보이는 별 마크로 보이는 것이 있습니다. 그대로 두었습니다.",
         value=info, limit=limits.MARK_SCORE,
         next_action="" if remove else "원본이 손대지 않은 파일이면 process --remove-mark 를 쓰세요.")]
+    if uncertain:
+        findings.append(finding("mark_uncertain", "별 마크인지 확실하지 않아 지우지 않았습니다.",
+                                value=round(mark.score, 3), limit=limits.MARK_SNAP,
+                                next_action="strip.png에서 그 자리를 확인하세요."))
     if overlap:
         findings.append(finding("mark_overlaps_art", "별 마크가 그림과 겹칩니다. 눈으로 확인해야 합니다.",
                                 value=overlap, next_action="strip.png에서 겹친 자리를 확인하세요."))
@@ -115,7 +117,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     item["key_estimate"] = background.key_hex
     if background.kind == "unknown":
         findings.append(finding("background_unknown",
-                                "배경이 초록, 마젠타, 투명 중 무엇인지 알 수 없습니다.", level="fail",
+                                "배경이 초록, 마젠타, 투명 중 무엇인지 알 수 없어 처리하지 못했습니다.", level="error",
                                 next_action="단색 초록/마젠타 배경으로 다시 생성하거나 --key 를 지정하세요."))
         return Sheet(item, findings)
 
@@ -125,7 +127,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     detected_mark = mark is not None and "removed" in mark
     item["watermark"] = mark if detected_mark else None
     item["watermark_candidate"] = None if detected_mark else mark
-    item["watermark_removed"] = bool(detected_mark and options.remove_mark)
+    item["watermark_removed"] = bool(detected_mark and mark["removed"])
 
     art = segment.art_mask(keyed)
     if mark_mask is not None:
@@ -143,6 +145,9 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         findings.append(finding("grid_mismatch",
                                 f"지정한 격자 {cols}x{rows}와 감지한 격자 {detected[0]}x{detected[1]}가 다릅니다.",
                                 next_action="strip.png에서 칸이 맞게 나뉘었는지 확인하세요."))
+    if not options.grid:
+        findings.append(finding("grid_guessed", f"격자를 {cols}x{rows}로 추정했습니다.", level="note",
+                                next_action="격자를 알면 --grid 열x행 으로 주세요."))
     if width % cols or height % rows:
         findings.append(finding("grid_uneven", f"{width}x{height}는 {cols}x{rows}로 나누어떨어지지 않습니다.",
                                 next_action="칸 경계를 확인하세요."))
@@ -156,6 +161,13 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         directions = options.directions
     else:
         directions = DIRECTIONS_8 if rows == 8 else [f"row{r}" for r in range(rows)]
+        if rows != 8:
+            findings.append(finding("directions_unnamed", f"행이 8개가 아니라 방향 이름을 row0부터 붙였습니다.",
+                                    level="note", next_action="--directions 로 방향을 알려 주세요."))
+    if len({safe_stem(d) for d in directions}) != len(directions):
+        raise NatjangError("bad_directions", "--directions 에 같은 이름이 있습니다.", "행마다 다른 이름을 쓰세요.")
+    if options.match_height is not None and options.match_height >= cols:
+        raise NatjangError("bad_match_height", f"--match-height 는 0~{cols - 1}입니다.", "열 번호를 확인하세요.")
 
     frames, split_findings = segment.split(keyed, cols, rows, expected=options.frames, ignore=mark_mask)
     findings += split_findings
@@ -179,12 +191,20 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
             findings.append(finding("chroma_fringe", "가장자리에 배경색이 남아 있습니다.", value=round(fringe, 5),
                                     limit=limits.FRINGE_SHARE, next_action="strip.png 가장자리를 확인하세요."))
         material = chroma.key_like_material(keyed, background.kind)
-        if material > 0.005:
+        if material > limits.KEY_MATERIAL_SHARE.value:
             findings.append(finding(
                 "key_coloured_art", "그림 안에 배경색과 비슷한 색이 있습니다. 일부가 지워졌을 수 있습니다.",
                 value=round(material, 4),
-                limit=limits.Limit(0.005, "precedent", "agent-sprite-forge KEY_MATERIAL_SHARE_MAX"),
+                limit=limits.KEY_MATERIAL_SHARE,
                 next_action="strip.png에서 빠진 곳이 없는지 확인하고, 배경색을 바꿔 생성하세요."))
+
+    elif background.kind == "transparent":
+        halo = max(chroma.fringe_share(keyed, kind) for kind in chroma.KEYS)
+        item["chroma_fringe"] = round(halo, 5)
+        if halo > limits.FRINGE_SHARE.value:
+            findings.append(finding("edge_key_colour", "투명 입력의 가장자리에 초록/마젠타 색이 있습니다. 그림 색일 수 있습니다.",
+                                    level="note", value=round(halo, 5), limit=limits.FRINGE_SHARE,
+                                    next_action="strip.png 가장자리를 확인하세요."))
 
     cell = (width // cols, height // rows)
     preset_default, lowest, highest = pack.PRESETS[options.preset]
@@ -198,6 +218,9 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
                                 next_action="더 큰 해상도로 생성하거나 작은 프리셋을 쓰세요."))
     if not frames:
         return Sheet(item, findings, cols, rows, directions)
+    if 2 * options.padding >= min(out_cell):
+        raise NatjangError("bad_padding", f"--padding {options.padding}px가 출력 칸 {out_cell[0]}x{out_cell[1]}에 비해 큽니다.",
+                           "--padding 을 줄이거나 --cell 을 키우세요.")
 
     measured = []
     for frame in frames:
@@ -214,6 +237,10 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     placement = anchor.place(measured, cell, out_cell, options.motion, options.padding)
     item["scale"] = round(placement.scale, 6)
     item["out_cell"] = list(out_cell)
+    gone = [f"r{r}c{c}" for (r, c), value in sorted(placement.cells.items()) if not value[..., 3].any()]
+    if gone:
+        findings.append(finding("art_lost", f"출력에서 그림이 사라진 칸: {', '.join(gone)}", level="fail",
+                                next_action="--padding 과 프리셋을 확인하세요."))
     item["centroid_drift_px"] = placement.drift
     views = {key: qa.game_view(value) for key, value in placement.cells.items()}
 
@@ -227,6 +254,10 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         report, row_findings = qa.check_row(name, [views[(r, c)] for c in row_cols], row_cols,
                                             options.motion, options.cadence)
         report["heights"] = [m.height for m in row_items]
+        if report.get("stride_check") == "undetermined":
+            row_findings.append(finding(
+                "stride_unjudged", f"{name}행: 왼발·오른발이 바뀌었는지 판별하지 못했습니다. 판정에는 넣지 않았습니다.",
+                level="note", next_action="strip.png에서 0번과 2번 접지의 앞다리를 눈으로 확인하세요."))
         if options.motion in anchor.ALIGNED_MOTIONS:
             grounds = [m.by for m in row_items]
             jitter = (max(grounds) - min(grounds)) * placement.scale / qa.DPR
@@ -278,6 +309,7 @@ def render(sheet: Sheet, stem: str, options: Options, *, packed: bool) -> dict[s
     files[f"{stem}.webp"] = data
     entry = manifest.sheet_entry(f"{stem}.webp", size, sheet.cols, sheet.rows, placement.out_cell,
                                  sheet.directions, placement, options.fps, options.padding, options.motion)
+    entry["previews"] = previews
     files[f"{stem}.meta.json"] = json.dumps(entry, ensure_ascii=False, indent=2).encode()
     item.update(output=f"{stem}.webp", output_size=list(size), bytes_after=len(data), webp=stats,
                 **pack.memory_report(*size))

@@ -11,7 +11,7 @@ EXIT_USAGE = 2
 EXIT_WARN = 3    # ran, but something needs a look
 EXIT_FAIL = 4    # ran, and the sheet breaks a firm or required criterion
 
-_ORDER = {"pass": 0, "warn": 1, "fail": 2, "error": 3}
+_ORDER = {"note": 0, "pass": 0, "warn": 1, "fail": 2, "error": 3}
 _EXIT = {"pass": EXIT_PASS, "warn": EXIT_WARN, "fail": EXIT_FAIL, "error": EXIT_ERROR}
 
 
@@ -33,7 +33,7 @@ def finding(code: str, message: str, *, level: str = "warn", file: str | None = 
             value=None, limit: Limit | None = None, next_action: str = "") -> dict:
     """One warning/failure. A provisional limit may never raise a finding."""
     if limit is not None:
-        if limit.grade == "provisional" and level != "error":
+        if limit.grade == "provisional" and level not in ("error", "note"):
             raise AssertionError(f"provisional limit cannot decide a verdict: {code}")
         if limit.grade == "precedent" and level == "fail":
             raise AssertionError(f"precedent limit can only warn: {code}")
@@ -54,7 +54,7 @@ def worst(statuses) -> str:
 
 
 def status_of(findings) -> str:
-    return worst(f["level"] for f in findings)
+    return worst(f["level"] for f in findings if f["level"] != "note")  # notes never decide
 
 
 def exit_code(status: str) -> int:

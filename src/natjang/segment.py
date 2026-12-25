@@ -11,9 +11,6 @@ from . import limits
 from .chroma import EIGHT
 from .report import finding
 
-MAX_CELLS = 16  # per side; search bound, not a verdict
-
-
 @dataclass
 class Frame:
     row: int
@@ -34,12 +31,23 @@ def edges(length: int, parts: int) -> list[int]:
 
 
 def detect_axis(profile: np.ndarray) -> int:
-    """Largest cell count whose inner grid lines cross no artwork and whose cells all hold some."""
+    """Largest cell count whose inner grid lines cross no artwork. A count that leaves some bands
+    empty is taken only if more are filled than not and the artwork sits mid-band, so a blank
+    column is reported as empty cells and is not read as a smaller grid."""
     length = len(profile)
-    for parts in range(min(MAX_CELLS, length), 1, -1):
+    for parts in range(min(int(limits.MAX_GRID.value), length), 1, -1):
         bounds = edges(length, parts)
-        clear = all(not profile[b - 1:b + 1].any() for b in bounds[1:-1])
-        if clear and all(profile[a:b].any() for a, b in zip(bounds, bounds[1:])):
+        if not all(not profile[b - 1:b + 1].any() for b in bounds[1:-1]):
+            continue
+        offsets = []  # where each filled band's artwork sits: 0.5 is the middle
+        for a, b in zip(bounds, bounds[1:]):
+            used = np.flatnonzero(profile[a:b])
+            if len(used):
+                offsets.append((used[0] + used[-1] + 1) / 2 / (b - a))
+        empty = parts - len(offsets)
+        if empty == 0:
+            return parts
+        if len(offsets) > empty and all(abs(o - 0.5) < limits.GRID_CENTRE.value for o in offsets):
             return parts
     return 1
 
@@ -92,6 +100,9 @@ def split(rgba: np.ndarray, cols: int, rows: int, *, expected: int | None = None
 
     counted = mask if ignore is None else mask & ~ignore
     filled = np.bincount(assigned[counted], minlength=cells) if counted.any() else np.zeros(cells, int)
+    if expected is not None and expected > cells:
+        findings.append(finding("frame_count", f"--frames {expected}인데 칸은 {cells}개뿐입니다.", value=cells,
+                                next_action="--grid 와 시트를 확인하세요."))
     expected = cells if expected is None else expected
     for index in range(cells):
         name = f"r{index // cols}c{index % cols}"

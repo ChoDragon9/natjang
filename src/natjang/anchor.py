@@ -11,8 +11,6 @@ from . import limits
 from .segment import Frame
 
 ALIGNED_MOTIONS = ("walk", "idle")
-HEAD_FRACTION = 0.35  # agent-sprite-forge sheet_qc head_frac
-FEET_FRACTION = 0.10
 
 
 @dataclass
@@ -40,7 +38,7 @@ def measure(frame: Frame, anchor_x: str, cell_width: int, ignore: np.ndarray | N
     mask = frame.mask if ignore is None else frame.mask & ~ignore
     if not mask.any():
         mask = frame.mask
-    solid = mask & (alpha >= 128)
+    solid = mask & (alpha >= limits.SOLID_ALPHA.value)
     if not solid.any():
         solid = mask if mask.any() else alpha > 0
     ys, xs = np.nonzero(solid)
@@ -49,8 +47,8 @@ def measure(frame: Frame, anchor_x: str, cell_width: int, ignore: np.ndarray | N
     if anchor_x == "cell":
         ax = cell_width / 2
     else:
-        band = (ys < top + HEAD_FRACTION * height) if anchor_x == "head" \
-            else (ys >= bottom - max(1.0, FEET_FRACTION * height))
+        band = (ys < top + limits.HEAD_FRACTION.value * height) if anchor_x == "head" \
+            else (ys >= bottom - max(1.0, limits.FEET_FRACTION.value * height))
         weight = alpha[ys[band], xs[band]].astype(np.float64)
         ax = frame.x + float(((xs[band] + 0.5) * weight).sum() / weight.sum())
     return Anchored(frame, float(ax), float(frame.y + bottom), height)

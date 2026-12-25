@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 from importlib import resources
 from pathlib import Path
 
@@ -118,6 +120,19 @@ def _check_out_dir(out_dir: Path, source: Path) -> None:
         raise NatjangError("out_dir_not_folder", "--out-dir 가 파일입니다.", "폴더를 지정하세요.")
 
 
+def _drop_previous(out_dir: Path, stem: str, protected: set[Path]) -> None:
+    """With --force, remove what an earlier natjang run wrote for this sheet, so nothing stale stays."""
+    meta = out_dir / f"{stem}.meta.json"
+    try:
+        previews = json.loads(meta.read_text(encoding="utf-8")).get("previews", [])
+    except (OSError, ValueError, AttributeError):
+        return
+    for name in [f"{stem}.webp", meta.name, *previews]:
+        path = out_dir / str(name)
+        if Path(str(name)).name == str(name) and path.is_file() and path.resolve() not in protected:
+            path.unlink()
+
+
 def _write(out_dir: Path, files: dict[str, bytes], protected: set[Path], force: bool) -> None:
     targets = {out_dir / name: data for name, data in files.items()}
     for target in targets:
@@ -128,9 +143,12 @@ def _write(out_dir: Path, files: dict[str, bytes], protected: set[Path], force: 
             raise NatjangError("output_exists", f"이미 있습니다: {target}", "--force 를 쓰거나 다른 폴더를 지정하세요.")
     out_dir.mkdir(parents=True, exist_ok=True)
     for target, data in targets.items():
-        if target.is_symlink():
-            target.unlink()
-        target.write_bytes(data)
+        # write beside, then rename: a hard or symbolic link to an input is replaced, not written through
+        handle, temporary = tempfile.mkstemp(dir=out_dir, prefix=".natjang-")
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, target)
 
 
 def _write_manifest(out_dir: Path, protected: set[Path], force: bool) -> list[dict]:
@@ -143,7 +161,11 @@ def _write_manifest(out_dir: Path, protected: set[Path], force: bool) -> list[di
         if not ours and not force:
             raise NatjangError("output_exists", f"natjang이 만들지 않은 manifest.json이 있습니다: {path}",
                                "다른 --out-dir 를 쓰세요.")
-    data = manifest.build(manifest.load_metas(out_dir))
+    metas = manifest.load_metas(out_dir)
+    if not metas:  # every sheet was dropped: an old manifest would point at nothing
+        path.unlink(missing_ok=True)
+        return []
+    data = manifest.build(metas)
     findings = manifest.validate(data, out_dir)
     _write(out_dir, {"manifest.json": json.dumps(data, ensure_ascii=False, indent=2).encode()}, protected, True)
     return findings
@@ -171,6 +193,14 @@ def run(args) -> dict:
             stems.add(stem.casefold())
             if out_dir:
                 files = pipeline.render(sheet, stem, options, packed=command == "process")
+                if command == "process" and args.force:
+                    _drop_previous(out_dir, stem, protected)
+                    wrote_sheet = wrote_sheet or (out_dir / "manifest.json").exists()
+                elif command == "process" and f"{stem}.meta.json" not in files \
+                        and (out_dir / f"{stem}.meta.json").exists():
+                    sheet.findings.append(report.finding(
+                        "stale_output", "이번에는 시트를 만들지 못했고, 이전 실행의 결과가 출력 폴더에 남아 있습니다.",
+                        next_action="그 파일을 쓰지 마세요. --force 로 다시 실행하면 지웁니다."))
                 _write(out_dir, files, protected, args.force)
                 wrote_sheet = wrote_sheet or f"{stem}.meta.json" in files
                 if "previews" in sheet.item:
@@ -189,7 +219,7 @@ def run(args) -> dict:
         warnings += found
         statuses.append(report.status_of(found))
     payload = {"status": report.worst(statuses), "command": command, "items": items, "warnings": warnings}
-    if wrote_sheet:
+    if wrote_sheet and (out_dir / "manifest.json").exists():
         payload["manifest"] = str(out_dir / "manifest.json")
     return payload
 

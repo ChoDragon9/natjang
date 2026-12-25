@@ -111,3 +111,23 @@ def test_attack_keeps_the_lunge(run):
     size = out.shape[0]
     centres = [np.nonzero(out[:size // 2, i * size:(i + 1) * size, 3])[1].mean() for i in range(4)]
     assert centres[2] - centres[0] > 30
+
+
+def test_blank_column_or_row_is_not_read_as_a_smaller_grid(run, good):
+    for change in ("column", "row", "last_of_three"):
+        rows = [list(row) for row in good]
+        if change == "column":
+            for row in rows:
+                row[1] = None
+        elif change == "row":
+            rows[3] = [None] * 4
+        else:
+            rows = [rows[0][:3] + [None]]
+        image = synth.sheet(rows)
+        result = run(image, "--motion", "other")
+        assert result.item["grid"] == f"4x{len(rows)}" and "empty_cell" in result.codes and result.code == 3, change
+
+
+def test_long_row_and_too_many_expected(run, good):
+    assert run(synth.sheet([synth.walk_cycle() * 5]), command="inspect").item["grid"] == "20x1"
+    assert "frame_count" in run(synth.sheet(good), "--frames", "20").codes

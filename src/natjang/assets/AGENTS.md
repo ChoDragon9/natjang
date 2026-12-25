@@ -13,7 +13,7 @@ natjang process sheet.png --out-dir out --grid 4x4 --directions S,W,E,N --lossle
 natjang manifest out --json                           # manifest.json 재생성·검증
 ```
 
-- 격자는 생략하면 감지합니다. 알고 있으면 `--grid 열x행`으로 주세요.
+- 격자는 생략하면 추정합니다. 알고 있으면 반드시 `--grid 열x행`으로 주세요.
 - 걷기 시트가 "중립, 왼발, 중립, 오른발" 순서면 `--cadence neutral`을 주세요.
 - 대기는 `--motion idle`, 공격처럼 몸이 앞으로 나가는 동작은 `--motion attack`입니다.
 - 행이 8개면 방향은 S,SW,W,NW,N,NE,E,SE이고, 다르면 `--directions`로 알려 주세요.
@@ -23,12 +23,15 @@ natjang manifest out --json                           # manifest.json 재생성�
 | 코드 | 뜻 | 할 일 |
 |---|---|---|
 | 0 | pass | 결과를 씁니다. `strip.png`는 그래도 한 번 보세요. |
-| 1 | error: natjang이 돌지 못함 | `warnings[].next_action`대로 입력이나 옵션을 고칩니다. |
+| 1 | error: natjang이 처리하지 못함(배경 판별 불가 포함) | `warnings[].next_action`대로 입력이나 옵션을 고칩니다. |
 | 2 | 옵션을 잘못 씀 | 명령을 고칩니다. 시트 품질과 무관합니다. |
 | 3 | warn | 결과는 나왔습니다. 아래대로 사용자에게 알립니다. |
 | 4 | fail | 확정 기준이나 요구 사항을 어겼습니다. 결과를 쓰지 말고 알립니다. |
 
 `--json`이면 stdout에는 JSON만 나옵니다(옵션 오류 포함). `status`, `items[]`, `warnings[]`를 읽으세요.
+
+`level: "note"`는 판정에 넣지 않은 참고입니다(`grid_guessed`, `directions_unnamed`, `stride_unjudged`, `edge_key_colour`).
+pass여도 `stride_unjudged`가 있으면 왼발·오른발은 확인되지 않은 것이니 그렇게 알리세요.
 
 ## WARN을 받았을 때
 

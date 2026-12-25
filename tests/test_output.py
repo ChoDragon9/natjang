@@ -112,3 +112,37 @@ def test_provisional_limits_cannot_decide():
 
 def test_guide(capsys):
     assert main(["guide"]) == 0 and "natjang" in capsys.readouterr().out
+
+
+def test_padding_that_would_erase_the_art_is_refused(run, good):
+    result = run(synth.sheet([synth.walk_cycle()]), "--grid", "1x1", "--padding", "32", "--cell", "128",
+                 "--preset", "icon")
+    assert result.code == 1 and "bad_padding" in result.codes
+
+
+def test_ambiguous_options_are_refused(run, good):
+    assert "bad_directions" in run(synth.sheet(good[:2]), "--directions", "S,S").codes
+    assert "bad_match_height" in run(synth.sheet(good), "--match-height", "9").codes
+
+
+def test_failed_rerun_does_not_leave_the_old_sheet(tmp_path, good):
+    out, source = tmp_path / "out", tmp_path / "s.png"
+    synth.save(synth.sheet(good), source)
+    assert main(["process", str(source), "--out-dir", str(out)]) == 0
+    synth.save(synth.sheet(good, (255, 255, 255)), source)
+    assert main(["process", str(source), "--out-dir", str(out)]) == 1
+    assert (out / "s.webp").exists()  # without --force nothing is removed, but it is reported
+    assert main(["process", str(source), "--out-dir", str(out), "--force"]) == 1
+    assert list(out.iterdir()) == []
+
+
+def test_hard_link_cannot_reach_the_input(tmp_path, good):
+    source = tmp_path / "in" / "sheet.png"
+    source.parent.mkdir()
+    synth.save(synth.sheet(good[:1]), source)
+    before = source.read_bytes()
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "sheet.webp").hardlink_to(source)
+    main(["process", str(source), "--out-dir", str(out), "--force"])
+    assert source.read_bytes() == before

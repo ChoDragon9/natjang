@@ -17,7 +17,7 @@
 | 2 | 허용 형식 | 열 때 허용 형식 목록 지정 | 확정 [S47] | 이름만 .png인 다른 파일, 잘린 PNG | 구현 · test_not_really_png |
 | 3 | zip | 디스크에 풀지 않고 읽음, 총 용량·파일 수 상한(값 미정) | 확정(위험) [S48], 값은 잠정 | 압축률이 극단적인 zip, `../` 이름, 같은 이름 둘, 암호 zip, 빈 zip, `__MACOSX` | 구현 · test_zip_cases, test_encrypted_zip, test_macos_junk_is_skipped |
 | 4 | 색·비트 형식 | JPEG, 16비트, 팔레트, 색 프로파일, EXIF 회전을 어떻게 바꿀지 정하고 보고 | 요구 [S50] | q75 JPEG 초록 시트, Display-P3 PNG, 16비트 PNG | 구현(변환 후 보고) · test_conversions_are_reported, test_jpeg_green_sheet · Display-P3와 16비트 RGB 예는 없음 |
-| 5 | 배경 상태 | 초록 / 마젠타 / 이미 투명 / 판별 불가를 정답대로 | 요구 | 알파가 전부 255인 RGBA, 가짜 체커보드, 흰 배경 | 구현 · test_background_kinds, test_unknown_background_fails |
+| 5 | 배경 상태 | 초록 / 마젠타 / 이미 투명 / 판별 불가를 정답대로 | 요구 | 알파가 전부 255인 RGBA, 가짜 체커보드, 흰 배경 | 구현 · test_background_kinds, test_unknown_background_fails(판별 불가는 error, 종료 코드 1). 판별에 쓰는 값은 선례와 잠정 |
 | 6 | 빈 픽셀 | 투명 입력의 bbox·분리에서 `alpha < 16`은 빈 것 | 확정 [S2] (키잉 결과에는 선례) | 알파 1~15 안개가 두 칸을 이음 | 구현 · test_faint_haze_does_not_join_cells |
 
 ### 매트(배경 제거)
@@ -25,9 +25,9 @@
 | # | 검사 | 기준과 결과 | 등급 | 일부러 틀린 예 | 구현 상태 |
 |---|---|---|---|---|---|
 | 7 | 실제 키색 추정(테두리 띠) | 값 미정 | 잠정 | 배경 (35,183,27), (8,162,24), (216,46,147), 모서리를 덮은 그림 | 구현(값은 선례) · test_background_kinds, test_art_over_the_corners |
-| 8 | 본색 보존 | 값 미정 | 잠정 | 초록 배경의 초록 망토, 마젠타 배경의 분홍 보석 | 일부 · test_green_costume_survives_green_screen (어두운 초록만). 밝은 초록 옷은 지워질 수 있음 |
+| 8 | 본색 보존 | 값 미정 | 잠정 | 초록 배경의 초록 망토, 마젠타 배경의 분홍 보석 | 일부 · test_green_costume_survives_green_screen, test_bright_green_costume_is_kept_and_reported. 키색에서 48 안쪽인 색은 지워지고, 가장자리 3px는 반투명해질 수 있음 |
 | 9 | 갇힌 배경 제거 | 값 미정 | 잠정 | 허리에 손 올린 팔 안쪽 | 구현 · test_enclosed_hole_is_removed |
-| 10 | 바깥 가장자리의 키색 잔류 | 1% 초과 시 WARN. 마젠타 압축 영상 1개에서 나온 값 | 선례 [S9][S10] | 디스필을 끈 결과 | 구현 · test_fringe_warns_when_despill_is_off |
+| 10 | 바깥 가장자리의 키색 잔류 | 1% 초과 시 WARN. 마젠타 압축 영상 1개에서 나온 값 | 선례 [S9][S10] | 디스필을 끈 결과 | 구현(자체 점검) · test_fringe_warns_when_despill_is_off. 디스필이 같은 화소를 고치므로 정상 동작에서는 0. 투명 입력은 note만 |
 
 ### 화질
 
@@ -43,7 +43,7 @@
 
 | # | 검사 | 기준과 결과 | 등급 | 일부러 틀린 예 | 구현 상태 |
 |---|---|---|---|---|---|
-| 16 | 그리드 | 감지한 값과 `--grid`가 다르면 알림, 나누어떨어지지 않는 크기 처리 | 요구 [S33] | 고르지 않은 칸 간격, 2049px 폭 | 구현 · test_grid_is_detected, test_grid_mismatch_and_uneven_size, test_uneven_spacing_is_reported |
+| 16 | 그리드 | 감지한 값과 `--grid`가 다르면 알림, 나누어떨어지지 않는 크기 처리 | 요구 [S33] | 고르지 않은 칸 간격, 2049px 폭 | 구현 · test_grid_is_detected, test_grid_mismatch_and_uneven_size, test_uneven_spacing_is_reported, test_blank_column_or_row_is_not_read_as_a_smaller_grid. 감지는 추정이며 열이 절반 이상 비면 작게 읽을 수 있음 |
 | 17 | 빈 칸 | 그림 없는 칸을 모두 찾음 | 요구 | 점 몇 개만 남은 칸, 완전히 빈 칸 | 구현 · test_empty_cells |
 | 18 | 프레임 수 | 기대 개수와 다르면 중단 | 선례 [S14] | 맞닿은 두 프레임, 6+5 시트, 2x4 요청에 3x3 | 구현(중단하지 않고 WARN, 선례이므로) · test_frame_count, test_touching_frames_are_cut |
 | 19 | 연결 방식 | 8-연결 사용(SciPy 기본은 4-연결) | 확정 [S15][M2] | 1px 대각선 칼끝(4-연결이면 12조각) | 구현 · test_diagonal_tip_stays_one_part |
@@ -58,9 +58,9 @@
 |---|---|---|---|---|---|
 | 24 | 거의 같은 프레임 | ±3 게임 px 안에서 맞춘 뒤 실루엣 IoU ≥ 0.95이고 색 분포 차이(히스토그램 L1) ≤ 0.15면 WARN | 선례 [S16] | 같은 그림을 탐색 범위 안과 바로 밖으로 옮긴 것 | 구현 · test_same_pose_is_caught_wherever_it_sits, test_weak_back_view_row. 정렬을 먼저 하므로 탐색 범위 밖 이동도 잡힘 |
 | 25 | `diff_0_1`, `diff_0_2` | 10%·8%는 판정에 안 씀. 정렬 후 캐릭터 영역 비율을 보고 | 잠정 | 같은 그림을 탐색 범위 밖, 반 픽셀로 옮긴 것 | 보고만 · test_change_rates_never_decide |
-| 26 | 왼발·오른발 교대 | 두 접지 프레임의 앞다리가 다름. 두 다리 색이 같으면 "판별 불가" | 선례 [S16] | 2번이 0번 복사본, 두 다리가 같은 색인 정상 시트 [M9] | 일부 · 완전히 같은 복사본만 WARN(`stride_same`), 그 밖에는 `stride_check`에 "undetermined"/"differs" · test_stride_copy |
+| 26 | 왼발·오른발 교대 | 두 접지 프레임의 앞다리가 다름. 두 다리 색이 같으면 "판별 불가" | 선례 [S16] | 2번이 0번 복사본, 두 다리가 같은 색인 정상 시트 [M9] | 일부 · 완전히 같은 복사본만 WARN(`stride_same`). 1px만 달라도 판정하지 못하고 note(`stride_unjudged`)로 알림 · test_stride_copy |
 | 27 | 프레임 순서 | 접지 시작형인지 중립 시작형인지 입력으로 받음 | 요구 [S8][S18] | 중립 시작 시트를 접지 시작으로 검사 | 구현(`--cadence`) · test_neutral_first_sheet_needs_its_cadence |
-| 28 | 전체 흐름 | 같은 자세가 섞인 시트는 WARN 코드 + `status: "warn"` | 요구(계획서 7장) | 같은 자세 두 장이 든 시트 | 구현(종료 코드 3) · test_same_pose_is_caught_wherever_it_sits |
+| 28 | 전체 흐름 | 같은 자세가 섞인 시트는 WARN 코드 + `status: "warn"` | 요구(계획서 7장) | 같은 자세 두 장이 든 시트 | 일부 · 이웃 프레임의 같은 자세와 접지 프레임의 완전 복사본만 · test_same_pose_is_caught_wherever_it_sits, test_weak_back_view_row, test_stride_copy. 다시 그린 왼발·오른발 같은 자세는 놓침 |
 
 ### 미리보기·패킹·워터마크·출력
 
@@ -73,16 +73,34 @@
 | 33 | 확대 경고 | 원본 칸이 프리셋보다 작으면 WARN | 요구(계산) [S23] | 1K 4x4(칸 256px)에 boss 384px | 구현 · test_upscale_warns |
 | 34 | 옵션 범위 | `--preset`, `--q 82~86` 밖이면 오류 | 요구 | `--q 200`, 없는 프리셋 | 구현 · test_usage_errors_exit_2_with_json_on_stdout, test_cell_outside_preset |
 | 35 | 칸 사이 여백(extrude) | 0보다 큼, 정확한 px 미정 | 잠정 [S24] | 빨강 칸과 파랑 칸이 맞닿음 | 구현(`--padding`, 값은 잠정) · test_output_cells_keep_a_gap · 가장자리 픽셀을 늘리는 extrude는 없음 |
-| 36 | 별 마크 찾기 | 위치를 고정하지 않고 탐색, 점수 문턱 미정 | 잠정 [S25] | 20px 옮긴 마크, 36px 마크, 별 모양 무기 | 일부 · 알려진 위치만 판정, 그 밖은 후보로 알림 · test_moved_mark_is_listed_but_not_judged · 별 모양 무기 예는 없음 |
+| 36 | 별 마크 찾기 | 위치를 고정하지 않고 탐색, 점수 문턱 미정 | 잠정 [S25] | 20px 옮긴 마크, 36px 마크, 별 모양 무기 | 일부 · 알려진 위치만 판정(점수 0.6 미만이면 위치를 고정하고, 지우지 않음), 그 밖은 후보로 알림 · test_moved_mark_is_listed_but_not_judged · 별 모양 무기 예는 없음 |
 | 37 | 마크가 캐릭터와 겹침 | 항상 WARN | 요구(설계 제안) | 부츠에 반쯤 걸친 마크 | 구현 · test_mark_over_the_art |
 | 38 | 보고 문구 | "워터마크 없음"이라고 쓰지 않음(SynthID는 남음) | 확정 [S26] | 그런 문구가 든 보고 | 구현 · test_clean_sheet_has_no_mark_warning_and_never_claims_unmarked |
 | 39 | manifest 필수값 | 방향 순서, ax/by 단위·원점, fps, 바운스 오프셋, 알파 방식 | 요구(fps 8은 잠정) | fps 누락, 0~1 비율이어야 할 ax에 픽셀값 128 | 구현 · test_manifest_fields_and_directions, test_manifest_validation_catches_bad_values |
 | 40 | 사용법 오류 코드 | WARN 코드와 달라야 함 | 확정 [S3][S4] | `--jsno` 오타 | 구현 · test_usage_errors_exit_2_with_json_on_stdout |
 | 41 | `--json` 출력 | 오류 때도 stdout은 JSON만, 로그는 stderr | 요구 (stderr 관례 [S27]) | 잘못된 옵션 뒤 stdout 파싱 | 구현 · test_stdout_is_only_json_in_a_real_process |
-| 42 | 원본 보호 | 원본 파일 변화 0 | 요구(계획서 2장) | `--out-dir`를 입력 폴더로 지정 | 구현 · test_input_is_never_touched, test_output_symlink_cannot_reach_the_input |
+| 42 | 원본 보호 | 원본 파일 변화 0 | 요구(계획서 2장) | `--out-dir`를 입력 폴더로 지정 | 구현 · test_input_is_never_touched, test_output_symlink_cannot_reach_the_input, test_hard_link_cannot_reach_the_input |
 
 
-구현하면서 표에 없던 값이 생겼습니다: 키처럼 보이는 색의 거리 96(잠정), 그림 안 키색 비율 0.5%(선례), 자유 탐색의 별 마크 후보 점수 0.6(잠정, 판정에 안 씀).
+구현하면서 표에 없던 값이 생겼습니다(`limits.py`).
+
+- 잠정: 투명 입력으로 보는 테두리 비율 0.5(입력 경로만 고름), 격자 추정의 가운데 허용 0.25(격자만 고름), 자유 탐색의 별 마크 후보 점수 0.6(판정에 안 씀), `--anchor-x feet`의 아래 10%. 앞의 둘은 잘못 고르면 경고 결과가 달라질 수 있습니다.
+- 선례: 그림 안 키색 비율 0.5%, 테두리 띠 8px, 불투명 250, 실루엣 128, 머리 영역 35%, 별 마크를 지울 때 필요한 점수 0.6.
+
+## 만들기 전에 직접 잰 것 (합성 도형)
+
+표의 [M번호]가 가리키는 값입니다.
+
+- M1 옵션 오타: argparse, click 모두 종료 코드 2.
+- M2 1px 대각선 12px: SciPy 기본 12조각, 8-연결 1조각.
+- M3 알파 0인데 RGB≠0: 손실 q85 7.4%, 무손실+`exact` 0%.
+- M4 가장자리 번짐(q85): 오차 3.49 → 3.41. 효과가 시트마다 달랐습니다.
+- M5 정상 걷기의 변화율: 칸 전체 2.3%·1.4%, 캐릭터 영역 24.9%·16.8%.
+- M6 2배 축소의 무게중심 이동 0.0028px.
+- M7 Pillow 리사이즈만으로도 알파 0인데 RGB≠0인 화소가 생길 수 있습니다.
+- M8 프리멀티플라이 두 번은 숨은 색 비교로 못 잡고, 기준 리사이즈 비교로 잡습니다(색 차이 최대 106).
+- M9 다리 색이 같으면 정상 왼발↔오른발의 정렬 후 차이가 0.0%.
+- M10 GIF: 125ms 4프레임(3장 동일) → 2프레임.
 
 ## 출처
 

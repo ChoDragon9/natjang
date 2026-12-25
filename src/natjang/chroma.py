@@ -17,8 +17,6 @@ from . import limits
 
 KEYS = {"green": (0.0, 255.0, 0.0), "magenta": (255.0, 0.0, 255.0)}
 EIGHT = ndimage.generate_binary_structure(2, 2)
-RING = 8
-
 
 @dataclass
 class Background:
@@ -48,8 +46,8 @@ def dominance(rgb: np.ndarray, kind: str) -> np.ndarray:
     return np.minimum(r, b) - g
 
 
-def ring_mask(height: int, width: int, size: int = RING) -> np.ndarray:
-    size = min(size, max(1, height // 2), max(1, width // 2))
+def ring_mask(height: int, width: int) -> np.ndarray:
+    size = min(int(limits.RING.value), max(1, height // 2), max(1, width // 2))
     mask = np.zeros((height, width), bool)
     mask[:size] = mask[-size:] = True
     mask[:, :size] = mask[:, -size:] = True
@@ -62,9 +60,18 @@ def detect_background(rgba: np.ndarray) -> Background:
     total = int(ring.sum())
     alpha = rgba[..., 3][ring]
     empty_share = float((alpha < limits.EMPTY_ALPHA.value).sum()) / total
-    if empty_share >= 0.5:
+    if empty_share >= limits.TRANSPARENT_RING_SHARE.value:
+        # a keyed sheet with a transparent border still has a large opaque key area inside
+        opaque = rgba[..., :3][rgba[..., 3] >= limits.OPAQUE_ALPHA.value].astype(np.float32)
+        for kind, declared in KEYS.items():
+            near = np.linalg.norm(opaque - np.array(declared, np.float32), axis=1) <= limits.KEY_SEARCH.value
+            share = float(near.sum()) / (rgba.shape[0] * rgba.shape[1])
+            if share >= limits.KEY_MIN_SHARE.value:
+                key = np.median(opaque[near], axis=0).astype(np.float32)
+                if float(dominance(key, kind)) >= limits.KEY_MIN_DOMINANCE.value:
+                    return Background(kind, key, share)
         return Background("transparent", ring_share=empty_share)
-    samples = rgba[..., :3][ring][alpha >= 250].astype(np.float32)
+    samples = rgba[..., :3][ring][alpha >= limits.OPAQUE_ALPHA.value].astype(np.float32)
     best = Background("unknown")
     for kind, declared in KEYS.items():
         near = np.linalg.norm(samples - np.array(declared, np.float32), axis=1) <= limits.KEY_SEARCH.value
@@ -94,8 +101,7 @@ def key_out(rgba: np.ndarray, background: Background) -> np.ndarray:
     key_lean = float(dominance(key, kind))
 
     core = distance <= limits.KEY_TOLERANCE.value
-    loose = core | ((lean >= limits.KEYLIKE.value * key_lean) & (distance <= limits.KEYLIKE_DISTANCE.value))
-    labels, count = ndimage.label(loose, structure=EIGHT)
+    labels, count = ndimage.label(core | (rgba[..., 3] < limits.EMPTY_ALPHA.value), structure=EIGHT)
     keep = np.zeros(count + 1, bool)
     edge = np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]])
     keep[edge] = True
@@ -144,7 +150,7 @@ def fringe_share(rgba: np.ndarray, kind: str) -> float:
 
 def key_like_material(rgba: np.ndarray, kind: str) -> float:
     """Share of the artwork's interior that is coloured like the key (e.g. a green cloak on green)."""
-    solid = rgba[..., 3] >= 250
+    solid = rgba[..., 3] >= limits.OPAQUE_ALPHA.value
     interior = ndimage.binary_erosion(solid, structure=EIGHT, iterations=int(limits.EDGE_RADIUS.value) + 1)
     if not interior.any() or kind not in KEYS:
         return 0.0

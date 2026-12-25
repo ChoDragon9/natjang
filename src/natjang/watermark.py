@@ -97,9 +97,12 @@ def find(rgba: np.ndarray) -> Mark | None:
             continue
         scores = _ncc(region, alpha_map(profile, size))
         row, col = np.unravel_index(int(np.argmax(scores)), scores.shape)
-        score = float(scores[row, col])
+        score, at_x, at_y = float(scores[row, col]), int(x0 + col), int(y0 + row)
+        if score < limits.MARK_SNAP.value:
+            # art under the mark can pull a weak match off: trust the reported position instead
+            score, at_x, at_y = float(scores[y - y0, x - x0]), x, y
         if score >= limits.MARK_SCORE.value and (best is None or score > best.score):
-            best = Mark(int(x0 + col), int(y0 + row), size, profile, score, True)
+            best = Mark(at_x, at_y, size, profile, score, True)
     return best
 
 

@@ -36,7 +36,7 @@ def test_unknown_background_fails(run, good):
             draw.rectangle([x, y, x + 31, y + 31], fill=(204, 204, 204))
     for image in (checker, synth.sheet(good, (255, 255, 255))):
         result = run(image)
-        assert result.code == 4 and result.item["status"] == "fail" and "background_unknown" in result.codes
+        assert result.code == 1 and result.item["status"] == "error" and "background_unknown" in result.codes
         assert not (result.out / "sheet.webp").exists()
 
 
@@ -126,3 +126,29 @@ def test_colour_is_premultiplied_once():
     once_more = Image.frombytes("RGBA", (256, 256), Image.fromarray(_soft_square((0, 0, 0))).convert("RGBa").tobytes())
     wrong = _place(np.array(once_more))
     assert np.abs(wrong[wrong[..., 3] > 100][:, :3].astype(int) - (200, 40, 40)).max() > 50
+
+
+def test_opaque_green_sheet_with_clear_border_is_still_keyed(good):
+    image = synth.sheet(good)
+    framed = np.array(image)
+    framed[:9] = framed[-9:] = framed[:, :9] = framed[:, -9:] = 0
+    assert chroma.detect_background(framed).kind == "green"
+
+
+def test_bright_green_costume_is_kept_and_reported(run):
+    result = run(synth.sheet([synth.walk_cycle(body=(40, 200, 50))]), "--lossless")
+    assert "key_coloured_art" in result.codes and result.code == 3
+    out = np.array(Image.open(result.out / "sheet.webp").convert("RGBA"))
+    green = (out[..., 3] == 255) & (out[..., 1] > 180) & (out[..., 0] < 80)
+    assert green.sum() > 4000
+
+
+def test_key_colour_on_a_clear_edge_is_noted(run):
+    cells = []
+    for cell in synth.walk_cycle():
+        a = np.array(cell)
+        solid = a[..., 3] > 127
+        a[ndimage.binary_dilation(solid, iterations=3) & ~solid] = (0, 255, 0, 255)
+        cells.append(Image.fromarray(a))
+    result = run(synth.sheet([cells], None))
+    assert "edge_key_colour" in result.codes and result.code == 0

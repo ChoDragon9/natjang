@@ -31,8 +31,15 @@ KEY_SEARCH = Limit(160.0, "precedent", "agent-sprite-forge forge_matte._KEY_SEAR
 KEY_MIN_SHARE = Limit(0.12, "precedent", "agent-sprite-forge forge_matte._MIN_KEY_SHARE")
 KEY_MIN_DOMINANCE = Limit(60.0, "precedent", "agent-sprite-forge forge_matte._MIN_KEY_DOMINANCE")
 KEY_TOLERANCE = Limit(48.0, "precedent", "agent-sprite-forge forge_matte.KEY_TOLERANCE")
-KEYLIKE = Limit(0.5, "precedent", "agent-sprite-forge KeyParams.keylike")
-KEYLIKE_DISTANCE = Limit(96.0, "provisional", "no source; 2 x KEY_TOLERANCE")
+RING = Limit(8, "precedent", "agent-sprite-forge estimate_key ring")
+OPAQUE_ALPHA = Limit(250, "precedent", "agent-sprite-forge forge_matte._OPAQUE")
+SOLID_ALPHA = Limit(128, "precedent", "agent-sprite-forge solid-pixel cut (alpha > 127)")
+TRANSPARENT_RING_SHARE = Limit(0.5, "provisional", "no source; only chooses the input path (simple majority)")
+KEY_MATERIAL_SHARE = Limit(0.005, "precedent", "agent-sprite-forge KEY_MATERIAL_SHARE_MAX")
+HEAD_FRACTION = Limit(0.35, "precedent", "agent-sprite-forge sheet_qc head_frac")
+FEET_FRACTION = Limit(0.10, "provisional", "no source; used only with --anchor-x feet")
+GRID_CENTRE = Limit(0.25, "provisional", "no source; half-way from cell middle to edge; only picks a grid guess")
+MAX_GRID = Limit(64, "requirement", "search and --grid bound")
 EDGE_RADIUS = Limit(3, "precedent", "agent-sprite-forge KeyParams.r_a")
 DESPILL_MARGIN = Limit(12, "precedent", "agent-sprite-forge forge_matte.despill margin")
 POCKET_MIN_AREA = Limit(16, "precedent", "agent-sprite-forge remove_enclosed_pockets min_area")
@@ -48,6 +55,7 @@ DUP_SHIFT_GAME_PX = Limit(3.0, "precedent", "agent-sprite-forge sheet_qc: +-3 ga
 
 # watermark
 MARK_SCORE = Limit(0.35, "precedent", "GeminiWatermarkTool kDetectionThreshold (S25)")
+MARK_SNAP = Limit(0.60, "precedent", "GeminiWatermarkTool snap confidence; also gates --remove-mark (S25)")
 MARK_CANDIDATE = Limit(0.60, "provisional", "no source for a free search; listed as a candidate only")
 
 # output
