@@ -1,0 +1,42 @@
+# natjang 사용 안내 (AI 에이전트용)
+
+스프라이트 시트(주로 제미나이 생성 원본)를 검수하고, 배경을 빼고, 정렬해 WebP 시트와 `manifest.json`을 만듭니다.
+네트워크를 쓰지 않고, 입력 파일은 바꾸지 않습니다.
+
+## 명령
+
+```sh
+natjang inspect sheet.png --json                      # 검수만
+natjang inspect sheet.png --out-dir qa --json         # strip.png, GIF까지
+natjang process sheets.zip --out-dir out --json       # 후처리와 패킹
+natjang process sheet.png --out-dir out --grid 4x4 --directions S,W,E,N --lossless
+natjang manifest out --json                           # manifest.json 재생성·검증
+```
+
+- 격자는 생략하면 감지합니다. 알고 있으면 `--grid 열x행`으로 주세요.
+- 걷기 시트가 "중립, 왼발, 중립, 오른발" 순서면 `--cadence neutral`을 주세요.
+- 대기는 `--motion idle`, 공격처럼 몸이 앞으로 나가는 동작은 `--motion attack`입니다.
+- 행이 8개면 방향은 S,SW,W,NW,N,NE,E,SE이고, 다르면 `--directions`로 알려 주세요.
+
+## 종료 코드
+
+| 코드 | 뜻 | 할 일 |
+|---|---|---|
+| 0 | pass | 결과를 씁니다. `strip.png`는 그래도 한 번 보세요. |
+| 1 | error: natjang이 돌지 못함 | `warnings[].next_action`대로 입력이나 옵션을 고칩니다. |
+| 2 | 옵션을 잘못 씀 | 명령을 고칩니다. 시트 품질과 무관합니다. |
+| 3 | warn | 결과는 나왔습니다. 아래대로 사용자에게 알립니다. |
+| 4 | fail | 확정 기준이나 요구 사항을 어겼습니다. 결과를 쓰지 말고 알립니다. |
+
+`--json`이면 stdout에는 JSON만 나옵니다(옵션 오류 포함). `status`, `items[]`, `warnings[]`를 읽으세요.
+
+## WARN을 받았을 때
+
+1. `warnings[]`의 `code`, `message`, `value`, `limit`, `source_grade`를 사용자에게 그대로 알립니다.
+2. `strip.png` 경로를 같이 줍니다. 판단 근거는 GIF가 아니라 strip.png입니다(GIF는 같은 프레임을 합칩니다).
+3. 다시 생성할지, 그대로 쓸지는 사용자가 정합니다. 옵션을 바꿔 경고를 없애지 마세요.
+4. `stride_check: "undetermined"`는 왼발·오른발이 바뀌었는지 도구가 판별하지 못한다는 뜻입니다. 눈으로 확인하게 하세요.
+5. `watermark_candidate`는 판정하지 않은 후보입니다. 그 위치를 사용자에게 보여 주세요.
+
+`watermark_removed`는 눈에 보이는 별 마크만 뜻합니다. SynthID 같은 보이지 않는 표식은 남습니다.
+"워터마크가 없다"고 말하지 마세요. `--remove-mark`는 사용자가 원할 때만 씁니다.

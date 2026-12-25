@@ -1,0 +1,62 @@
+"""Every number natjang compares against, with where it came from.
+
+grade:
+  "firm"        official documentation, standard or definition. May fail a sheet.
+  "precedent"   one project's default. WARN only.
+  "requirement" behaviour fixed by the design; no threshold number.
+  "provisional" no source for the number. Reported, never decides pass/warn/fail.
+
+docs/criteria.md holds the full source list (S1, S2, ...).
+"""
+
+from __future__ import annotations
+
+from typing import NamedTuple
+
+
+class Limit(NamedTuple):
+    value: float
+    grade: str
+    source: str
+
+
+# input safety
+MAX_PIXELS = Limit(89_478_485, "firm", "Pillow Image.MAX_IMAGE_PIXELS default (S47, S49)")
+ZIP_MAX_FILES = Limit(200, "provisional", "no source; resource cap, --max-files overrides")
+ZIP_MAX_BYTES = Limit(512 * 1024 * 1024, "provisional", "no source; resource cap, --max-mb overrides")
+
+# background
+EMPTY_ALPHA = Limit(16, "firm", "Gemini image docs: alpha below 16 counts as empty (S2)")
+KEY_SEARCH = Limit(160.0, "precedent", "agent-sprite-forge forge_matte._KEY_SEARCH")
+KEY_MIN_SHARE = Limit(0.12, "precedent", "agent-sprite-forge forge_matte._MIN_KEY_SHARE")
+KEY_MIN_DOMINANCE = Limit(60.0, "precedent", "agent-sprite-forge forge_matte._MIN_KEY_DOMINANCE")
+KEY_TOLERANCE = Limit(48.0, "precedent", "agent-sprite-forge forge_matte.KEY_TOLERANCE")
+KEYLIKE = Limit(0.5, "precedent", "agent-sprite-forge KeyParams.keylike")
+KEYLIKE_DISTANCE = Limit(96.0, "provisional", "no source; 2 x KEY_TOLERANCE")
+EDGE_RADIUS = Limit(3, "precedent", "agent-sprite-forge KeyParams.r_a")
+DESPILL_MARGIN = Limit(12, "precedent", "agent-sprite-forge forge_matte.despill margin")
+POCKET_MIN_AREA = Limit(16, "precedent", "agent-sprite-forge remove_enclosed_pockets min_area")
+
+# quality gates (WARN)
+FRINGE_DOMINANCE = Limit(20.0, "precedent", "agent-sprite-forge key_ring_spill (S9, S10)")
+FRINGE_SHARE = Limit(0.01, "precedent", "agent-sprite-forge: outer edge ring 1% (S9, S10)")
+TINY_CELL_PIXELS = Limit(64, "precedent", "agent-sprite-forge sheet_qc component area >= 64")
+BASELINE_GAME_PX = Limit(0.5, "precedent", "agent-sprite-forge sheet_qc row_baseline (S16)")
+DUP_IOU = Limit(0.95, "precedent", "agent-sprite-forge sheet_qc near_duplicates (S16)")
+DUP_COLOUR_L1 = Limit(0.15, "precedent", "agent-sprite-forge sheet_qc near_duplicates (S16)")
+DUP_SHIFT_GAME_PX = Limit(3.0, "precedent", "agent-sprite-forge sheet_qc: +-3 game px (S16)")
+
+# watermark
+MARK_SCORE = Limit(0.35, "precedent", "GeminiWatermarkTool kDetectionThreshold (S25)")
+MARK_CANDIDATE = Limit(0.60, "provisional", "no source for a free search; listed as a candidate only")
+
+# output
+WEBP_MAX_SIDE = Limit(16383, "firm", "WebP FAQ (S19)")
+TEXTURE_WARN_SIDE = Limit(4096, "firm", "WebGL best practices / web3dsurvey (S20, S21)")
+
+# reported only
+PLAN_DIFF_0_1 = Limit(10.0, "provisional", "plan value, no source found")
+PLAN_DIFF_0_2 = Limit(8.0, "provisional", "plan value, no source found")
+PLAN_DIFF_PIXEL = Limit(25, "provisional", "plan value, no source found")
+DEFAULT_FPS = Limit(8, "provisional", "blog-level source only (S37)")
+DEFAULT_PADDING = Limit(2, "provisional", "extrude/gap has no sourced px value (S24)")

@@ -1,0 +1,1 @@
+src/natjang/assets/AGENTS.md

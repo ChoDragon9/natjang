@@ -1,0 +1,139 @@
+# natjang 기준표
+
+만들기 전 조사(2026-12-25)에서 뽑은 검사 기준과, 0.1.0에서 구현한 상태입니다. `limits.py`의 값이 이 표를 따릅니다.
+실제 제미나이 시트와 게임 엔진으로는 확인하지 않았습니다.
+
+**근거 등급**
+- **확정**: 공식 문서·표준·정의에서 나온 값이나 동작. 합격 판정에 씁니다.
+- **선례**: 한 프로젝트의 기본값이나 방침. 검증 범위가 좁아 **WARN에만** 씁니다.
+- **요구**: 계획서나 설계에서 정한 동작. 문턱 숫자 없이 맞다/틀리다를 보므로 판정에 씁니다.
+- **잠정**: 문턱 숫자에 출처가 없음. 값은 보고만 하고 판정에 쓰지 않습니다.
+
+### 입력
+
+| # | 검사 | 기준과 결과 | 등급 | 일부러 틀린 예 | 구현 상태 |
+|---|---|---|---|---|---|
+| 1 | 큰 이미지 | 89,478,485px 초과 경고를 오류로 처리, 상한을 끄지 않음 | 확정 [S47][S49] | 작은 파일인데 크게 풀리는 PNG | 구현 · test_huge_image_in_small_file |
+| 2 | 허용 형식 | 열 때 허용 형식 목록 지정 | 확정 [S47] | 이름만 .png인 다른 파일, 잘린 PNG | 구현 · test_not_really_png |
+| 3 | zip | 디스크에 풀지 않고 읽음, 총 용량·파일 수 상한(값 미정) | 확정(위험) [S48], 값은 잠정 | 압축률이 극단적인 zip, `../` 이름, 같은 이름 둘, 암호 zip, 빈 zip, `__MACOSX` | 구현 · test_zip_cases, test_encrypted_zip, test_macos_junk_is_skipped |
+| 4 | 색·비트 형식 | JPEG, 16비트, 팔레트, 색 프로파일, EXIF 회전을 어떻게 바꿀지 정하고 보고 | 요구 [S50] | q75 JPEG 초록 시트, Display-P3 PNG, 16비트 PNG | 구현(변환 후 보고) · test_conversions_are_reported, test_jpeg_green_sheet · Display-P3와 16비트 RGB 예는 없음 |
+| 5 | 배경 상태 | 초록 / 마젠타 / 이미 투명 / 판별 불가를 정답대로 | 요구 | 알파가 전부 255인 RGBA, 가짜 체커보드, 흰 배경 | 구현 · test_background_kinds, test_unknown_background_fails |
+| 6 | 빈 픽셀 | 투명 입력의 bbox·분리에서 `alpha < 16`은 빈 것 | 확정 [S2] (키잉 결과에는 선례) | 알파 1~15 안개가 두 칸을 이음 | 구현 · test_faint_haze_does_not_join_cells |
+
+### 매트(배경 제거)
+
+| # | 검사 | 기준과 결과 | 등급 | 일부러 틀린 예 | 구현 상태 |
+|---|---|---|---|---|---|
+| 7 | 실제 키색 추정(테두리 띠) | 값 미정 | 잠정 | 배경 (35,183,27), (8,162,24), (216,46,147), 모서리를 덮은 그림 | 구현(값은 선례) · test_background_kinds, test_art_over_the_corners |
+| 8 | 본색 보존 | 값 미정 | 잠정 | 초록 배경의 초록 망토, 마젠타 배경의 분홍 보석 | 일부 · test_green_costume_survives_green_screen (어두운 초록만). 밝은 초록 옷은 지워질 수 있음 |
+| 9 | 갇힌 배경 제거 | 값 미정 | 잠정 | 허리에 손 올린 팔 안쪽 | 구현 · test_enclosed_hole_is_removed |
+| 10 | 바깥 가장자리의 키색 잔류 | 1% 초과 시 WARN. 마젠타 압축 영상 1개에서 나온 값 | 선례 [S9][S10] | 디스필을 끈 결과 | 구현 · test_fringe_warns_when_despill_is_off |
+
+### 화질
+
+| # | 검사 | 기준과 결과 | 등급 | 일부러 틀린 예 | 구현 상태 |
+|---|---|---|---|---|---|
+| 11 | 투명 픽셀 RGB=0 (리사이즈 뒤 명시적으로 0, 손실 인코딩 전) | 위반 0개 | 확정 [S11][S12] | 리사이즈 전에만 0으로 만듦 [M7] | 구현(무손실에서 보장) · test_lossless_output_keeps_transparent_rgb_zero, test_transparent_rgb_counter_catches_hidden_colour |
+| 12 | 숨은 색 번짐 | 숨은 색이 초록이든 검정이든 결과가 같음 | 확정 [S13] | 채널별 리사이즈 | 구현 · test_hidden_colour_does_not_bleed_on_resize |
+| 13 | 프리멀티플라이 한 번만 | 기준 리사이즈와 가장자리 색이 같음 | 확정 [S13] | 두 번 적용. 12번으로는 못 잡습니다 [M8] | 구현 · test_colour_is_premultiplied_once |
+| 14 | 리사이즈 무게중심 편차 | 계획의 1px는 너무 느슨. 새 값 미정(실측 0.003px 수준) | 잠정 [M6] | 결과를 0.5px 밀기 | 보고만(`centroid_drift_px`) · 틀린 예 없음 |
+| 15 | 손실 WebP 가장자리 | 검정·흰색·회색 위에 합성해 확인, 값 미정 | 잠정 | 알파 0 아래 초록을 남기고 손실 압축 | 보고만(`webp.edge_error`) · 틀린 예 없음 |
+
+### 프레임 분리·정렬
+
+| # | 검사 | 기준과 결과 | 등급 | 일부러 틀린 예 | 구현 상태 |
+|---|---|---|---|---|---|
+| 16 | 그리드 | 감지한 값과 `--grid`가 다르면 알림, 나누어떨어지지 않는 크기 처리 | 요구 [S33] | 고르지 않은 칸 간격, 2049px 폭 | 구현 · test_grid_is_detected, test_grid_mismatch_and_uneven_size, test_uneven_spacing_is_reported |
+| 17 | 빈 칸 | 그림 없는 칸을 모두 찾음 | 요구 | 점 몇 개만 남은 칸, 완전히 빈 칸 | 구현 · test_empty_cells |
+| 18 | 프레임 수 | 기대 개수와 다르면 중단 | 선례 [S14] | 맞닿은 두 프레임, 6+5 시트, 2x4 요청에 3x3 | 구현(중단하지 않고 WARN, 선례이므로) · test_frame_count, test_touching_frames_are_cut |
+| 19 | 연결 방식 | 8-연결 사용(SciPy 기본은 4-연결) | 확정 [S15][M2] | 1px 대각선 칼끝(4-연결이면 12조각) | 구현 · test_diagonal_tip_stays_one_part |
+| 20 | 떨어진 부품 | 그림 픽셀 손실 0, 어느 프레임 것인지 정함 | 요구 [S17] | 떨어진 단검, 옆 칸으로 넘어간 불꽃 | 구현 · test_detached_and_spilling_parts_keep_every_pixel |
+| 21 | 칸·시트 가장자리에 닿음 | 여백 0px면 WARN | 선례 [S10] | 시트 끝에서 잘린 망토 | 구현 · test_sheet_edge |
+| 22 | 접지선 흔들림(걷기·대기만) | 0.5 게임 px 초과 시 WARN | 선례 [S16] | 한 프레임만 3px 아래 | 구현 · test_baseline_jitter |
+| 23 | 배율 | 캐릭터당 배율 하나 | 선례 [S17] | 웅크린 회복 프레임을 대기 높이로 늘림 | 구현 · test_one_scale_per_sheet_unless_asked, test_attack_keeps_the_lunge |
+
+### 걷기 동작
+
+| # | 검사 | 기준과 결과 | 등급 | 일부러 틀린 예 | 구현 상태 |
+|---|---|---|---|---|---|
+| 24 | 거의 같은 프레임 | ±3 게임 px 안에서 맞춘 뒤 실루엣 IoU ≥ 0.95이고 색 분포 차이(히스토그램 L1) ≤ 0.15면 WARN | 선례 [S16] | 같은 그림을 탐색 범위 안과 바로 밖으로 옮긴 것 | 구현 · test_same_pose_is_caught_wherever_it_sits, test_weak_back_view_row. 정렬을 먼저 하므로 탐색 범위 밖 이동도 잡힘 |
+| 25 | `diff_0_1`, `diff_0_2` | 10%·8%는 판정에 안 씀. 정렬 후 캐릭터 영역 비율을 보고 | 잠정 | 같은 그림을 탐색 범위 밖, 반 픽셀로 옮긴 것 | 보고만 · test_change_rates_never_decide |
+| 26 | 왼발·오른발 교대 | 두 접지 프레임의 앞다리가 다름. 두 다리 색이 같으면 "판별 불가" | 선례 [S16] | 2번이 0번 복사본, 두 다리가 같은 색인 정상 시트 [M9] | 일부 · 완전히 같은 복사본만 WARN(`stride_same`), 그 밖에는 `stride_check`에 "undetermined"/"differs" · test_stride_copy |
+| 27 | 프레임 순서 | 접지 시작형인지 중립 시작형인지 입력으로 받음 | 요구 [S8][S18] | 중립 시작 시트를 접지 시작으로 검사 | 구현(`--cadence`) · test_neutral_first_sheet_needs_its_cadence |
+| 28 | 전체 흐름 | 같은 자세가 섞인 시트는 WARN 코드 + `status: "warn"` | 요구(계획서 7장) | 같은 자세 두 장이 든 시트 | 구현(종료 코드 3) · test_same_pose_is_caught_wherever_it_sits |
+
+### 미리보기·패킹·워터마크·출력
+
+| # | 검사 | 기준과 결과 | 등급 | 일부러 틀린 예 | 구현 상태 |
+|---|---|---|---|---|---|
+| 29 | 미리보기 | 판단 근거는 strip.png. GIF는 저장 뒤 프레임 수·시간을 보고 | 확정 [M10][S51] | 같은 프레임 3장인 GIF(4장이 2장이 됨) | 구현 · test_gif_reports_merged_frames |
+| 30 | WebP 크기 | 한 변 ≤ 16383 | 확정 [S19] | 16384 폭 시트 | 구현 · test_size_limits |
+| 31 | 텍스처 크기 | 4096 초과 시 WARN | 확정 [S20][S21] | 384px 11칸(4224) | 구현 · test_size_limits |
+| 32 | RAM 보고 | W×H×4×시트 수(`count`는 프레임 수가 아님), 밉맵이면 약 +33% | 확정 [S20][S22] | 프레임 수를 곱함 | 구현 · test_ram_counts_sheets_not_frames |
+| 33 | 확대 경고 | 원본 칸이 프리셋보다 작으면 WARN | 요구(계산) [S23] | 1K 4x4(칸 256px)에 boss 384px | 구현 · test_upscale_warns |
+| 34 | 옵션 범위 | `--preset`, `--q 82~86` 밖이면 오류 | 요구 | `--q 200`, 없는 프리셋 | 구현 · test_usage_errors_exit_2_with_json_on_stdout, test_cell_outside_preset |
+| 35 | 칸 사이 여백(extrude) | 0보다 큼, 정확한 px 미정 | 잠정 [S24] | 빨강 칸과 파랑 칸이 맞닿음 | 구현(`--padding`, 값은 잠정) · test_output_cells_keep_a_gap · 가장자리 픽셀을 늘리는 extrude는 없음 |
+| 36 | 별 마크 찾기 | 위치를 고정하지 않고 탐색, 점수 문턱 미정 | 잠정 [S25] | 20px 옮긴 마크, 36px 마크, 별 모양 무기 | 일부 · 알려진 위치만 판정, 그 밖은 후보로 알림 · test_moved_mark_is_listed_but_not_judged · 별 모양 무기 예는 없음 |
+| 37 | 마크가 캐릭터와 겹침 | 항상 WARN | 요구(설계 제안) | 부츠에 반쯤 걸친 마크 | 구현 · test_mark_over_the_art |
+| 38 | 보고 문구 | "워터마크 없음"이라고 쓰지 않음(SynthID는 남음) | 확정 [S26] | 그런 문구가 든 보고 | 구현 · test_clean_sheet_has_no_mark_warning_and_never_claims_unmarked |
+| 39 | manifest 필수값 | 방향 순서, ax/by 단위·원점, fps, 바운스 오프셋, 알파 방식 | 요구(fps 8은 잠정) | fps 누락, 0~1 비율이어야 할 ax에 픽셀값 128 | 구현 · test_manifest_fields_and_directions, test_manifest_validation_catches_bad_values |
+| 40 | 사용법 오류 코드 | WARN 코드와 달라야 함 | 확정 [S3][S4] | `--jsno` 오타 | 구현 · test_usage_errors_exit_2_with_json_on_stdout |
+| 41 | `--json` 출력 | 오류 때도 stdout은 JSON만, 로그는 stderr | 요구 (stderr 관례 [S27]) | 잘못된 옵션 뒤 stdout 파싱 | 구현 · test_stdout_is_only_json_in_a_real_process |
+| 42 | 원본 보호 | 원본 파일 변화 0 | 요구(계획서 2장) | `--out-dir`를 입력 폴더로 지정 | 구현 · test_input_is_never_touched, test_output_symlink_cannot_reach_the_input |
+
+
+구현하면서 표에 없던 값이 생겼습니다: 키처럼 보이는 색의 거리 96(잠정), 그림 안 키색 비율 0.5%(선례), 자유 탐색의 별 마크 후보 점수 0.6(잠정, 판정에 안 씀).
+
+## 출처
+
+- S1 https://blog.google/innovation-and-ai/models-and-research/gemini-models/nano-banana-3/
+- S2 https://aistudio.google.com/docs/image-generation
+- S3 https://docs.python.org/3/library/argparse.html
+- S4 https://click.palletsprojects.com/exceptions/
+- S5 https://pillow.readthedocs.io/en/latest/handbook/image-file-formats.html
+- S6 https://github.com/0x0funky/agent-sprite-forge
+- S7 https://raw.githubusercontent.com/0x0funky/agent-sprite-forge/main/skills/generate2dsprite/SKILL.md
+- S8 https://raw.githubusercontent.com/0x0funky/agent-sprite-forge/main/skills/generate2dsprite/references/modes.md
+- S9 https://raw.githubusercontent.com/0x0funky/agent-sprite-forge/main/docs/known-limitations.md
+- S10 https://raw.githubusercontent.com/0x0funky/agent-sprite-forge/main/skills/generate2dsprite/scripts/generate2dsprite.py
+- S11 https://graphics.pixar.com/library/Compositing/paper.pdf
+- S12 https://www.alvyray.com/Memos/CG/Microsoft/7_alpha.pdf
+- S13 https://pillow.readthedocs.io/en/stable/_modules/PIL/Image.html
+- S14 https://raw.githubusercontent.com/aldegad/sprite-gen/main/docs/architecture.md
+- S15 https://docs.scipy.org/doc/scipy/reference/generated/scipy.ndimage.label.html
+- S16 https://raw.githubusercontent.com/0x0funky/agent-sprite-forge/main/skills/generate2dsprite/scripts/sheet_qc.py
+- S17 S7과 같은 문서
+- S18 https://en.wikipedia.org/wiki/Walk_cycle
+- S19 https://developers.google.com/speed/webp/faq
+- S20 https://developer.mozilla.org/en-US/docs/WebGL/WebGL_best_practices
+- S21 https://web3dsurvey.com/webgl/parameters/MAX_TEXTURE_SIZE
+- S22 https://developer.android.com/topic/performance/graphics/load-bitmap
+- S23 https://ai.google.dev/gemini-api/docs/generate-content/image-generation
+- S24 https://www.codeandweb.com/texturepacker/knowledgebase/sprite-extrude
+- S25 https://github.com/allenk/GeminiWatermarkTool
+- S26 https://support.google.com/gemini/answer/17405358?hl=en
+- S27 https://clig.dev/
+- S28 https://www.alvyray.com/Papers/CG/blusig96.pdf
+- S29 https://github.com/SubhadipGitHub/Lift-Load/pull/8
+- S30 https://raw.githubusercontent.com/aldegad/sprite-gen/main/docs/chroma-alpha.md
+- S31 https://iquilezles.org/articles/premultipliedalpha
+- S32 https://threadbare-docs.readthedocs.io/en/latest/visual_style/perspective/
+- S33 https://roboticape.com/2026/03/07/generating-game-sprites-with-gemini-image-generation-nano-banana-pro-lessons-learned/
+- S34 https://mgdk.sourceforge.net/doc/mgdk/M8Sprite.html , https://lumenlorepixels.itch.io/top-down-prototype-character-template
+- S35 https://www.codeandweb.com/texturepacker/documentation/custom-exporter , https://unpkg.com/pixi.js@8.3.3/lib/spritesheet/Spritesheet.d.ts
+- S36 https://docs.phaser.io/phaser/concepts/animations
+- S37 https://www.sprite-ai.art/blog/sprite-animation-frames
+- S38 https://anthropic.com/engineering/writing-tools-for-agents
+- S39 https://agents.md/
+- S40 https://policies.google.com/terms?hl=ko&gl=KR
+- S41 https://policies.google.com/terms/generative-ai/use-policy
+- S42 https://m.korea.kr/news/reporterView.do?newsId=148959404
+- S43 https://www.fnnews.com/news/202609151857153772
+- S44 https://partner.steamgames.com/doc/gettingstarted/contentsurvey
+- S45 https://allenkuo.medium.com/removing-gemini-ai-watermarks-a-deep-dive-into-reverse-alpha-blending-bbbd83af2a3f
+- S46 https://dev.to/alanwest/how-to-stop-getting-garbage-sprite-sheets-from-ai-image-generators-3pli
+- S47 https://pillow.readthedocs.io/en/stable/_sources/handbook/security.rst.txt
+- S48 https://docs.python.org/3/_sources/library/zipfile.rst.txt
+- S49 https://pillow.readthedocs.io/en/stable/_sources/reference/Image.rst.txt
+- S50 https://w3.org/TR/PNG/
+- S51 https://raw.githubusercontent.com/0x0funky/agent-sprite-forge/main/skills/generate2dsprite/references/processing.md

@@ -1,0 +1,151 @@
+"""Background detection, soft matte and despill for still sheets.
+
+Key estimation from the border ring, un-mixing, despill by key dominance and
+enclosed-pocket removal are adapted from agent-sprite-forge
+(skills/generate2dsprite/scripts/forge_matte.py), MIT License,
+Copyright (c) 2026 0x0funky. See THIRD_PARTY_NOTICES.md.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy import ndimage
+
+from . import limits
+
+KEYS = {"green": (0.0, 255.0, 0.0), "magenta": (255.0, 0.0, 255.0)}
+EIGHT = ndimage.generate_binary_structure(2, 2)
+RING = 8
+
+
+@dataclass
+class Background:
+    kind: str                     # "green" | "magenta" | "transparent" | "unknown"
+    key: np.ndarray | None = None  # estimated RGB of the backdrop
+    ring_share: float = 0.0
+
+    @property
+    def label(self) -> str | None:
+        """What the JSON `chroma` field says."""
+        if self.kind == "green":
+            return "#00FF00"
+        if self.kind == "magenta":
+            return "#FF00FF"
+        return self.kind
+
+    @property
+    def key_hex(self) -> str | None:
+        return None if self.key is None else "#" + "".join(f"{int(round(float(v))):02X}" for v in self.key)
+
+
+def dominance(rgb: np.ndarray, kind: str) -> np.ndarray:
+    """min(key channels) - max(other channels)."""
+    r, g, b = (rgb[..., i].astype(np.float32) for i in range(3))
+    if kind == "green":
+        return g - np.maximum(r, b)
+    return np.minimum(r, b) - g
+
+
+def ring_mask(height: int, width: int, size: int = RING) -> np.ndarray:
+    size = min(size, max(1, height // 2), max(1, width // 2))
+    mask = np.zeros((height, width), bool)
+    mask[:size] = mask[-size:] = True
+    mask[:, :size] = mask[:, -size:] = True
+    return mask
+
+
+def detect_background(rgba: np.ndarray) -> Background:
+    """Decide from a border band, not four corner pixels."""
+    ring = ring_mask(*rgba.shape[:2])
+    total = int(ring.sum())
+    alpha = rgba[..., 3][ring]
+    empty_share = float((alpha < limits.EMPTY_ALPHA.value).sum()) / total
+    if empty_share >= 0.5:
+        return Background("transparent", ring_share=empty_share)
+    samples = rgba[..., :3][ring][alpha >= 250].astype(np.float32)
+    best = Background("unknown")
+    for kind, declared in KEYS.items():
+        near = np.linalg.norm(samples - np.array(declared, np.float32), axis=1) <= limits.KEY_SEARCH.value
+        share = float(near.sum()) / total
+        if share < limits.KEY_MIN_SHARE.value or share <= best.ring_share:
+            continue
+        first = np.median(samples[near], axis=0)
+        close = np.linalg.norm(samples - first, axis=1) <= limits.KEY_TOLERANCE.value
+        key = np.median(samples[close], axis=0).astype(np.float32)
+        if float(dominance(key, kind)) >= limits.KEY_MIN_DOMINANCE.value:
+            best = Background(kind, key, share)
+    return best
+
+
+def key_out(rgba: np.ndarray, background: Background) -> np.ndarray:
+    """Return straight-alpha RGBA with the backdrop removed and RGB zero where alpha is zero."""
+    out = rgba.copy()
+    if background.kind == "transparent":
+        out[out[..., 3] == 0] = 0
+        return out
+    if background.key is None:
+        raise ValueError("no key colour to remove")
+    kind, key = background.kind, background.key
+    rgb = rgba[..., :3].astype(np.float32)
+    distance = np.linalg.norm(rgb - key, axis=2)
+    lean = dominance(rgb, kind)
+    key_lean = float(dominance(key, kind))
+
+    core = distance <= limits.KEY_TOLERANCE.value
+    loose = core | ((lean >= limits.KEYLIKE.value * key_lean) & (distance <= limits.KEYLIKE_DISTANCE.value))
+    labels, count = ndimage.label(loose, structure=EIGHT)
+    keep = np.zeros(count + 1, bool)
+    edge = np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]])
+    keep[edge] = True
+    # enclosed holes (between arm and body) need enough true key pixels
+    seeds = np.bincount(labels[core], minlength=count + 1)
+    keep |= seeds >= limits.POCKET_MIN_AREA.value
+    keep[0] = False
+    background_mask = keep[labels]
+
+    alpha = np.where(background_mask, 0.0, 1.0).astype(np.float32)
+    # soft edge: within EDGE_RADIUS of the backdrop, alpha follows how much key is mixed in
+    near = (~background_mask) & ndimage.binary_dilation(
+        background_mask, structure=EIGHT, iterations=int(limits.EDGE_RADIUS.value))
+    margin = float(limits.DESPILL_MARGIN.value)
+    mixed = np.clip((lean - margin) / max(1.0, key_lean - margin), 0.0, 1.0)
+    alpha[near] = 1.0 - mixed[near]
+    alpha[alpha < 1.0 / 255.0 * 4] = 0.0
+
+    colour = rgb.copy()
+    soft = near & (alpha > 0) & (alpha < 1)
+    a = alpha[soft][:, None]
+    colour[soft] = np.clip((rgb[soft] - (1.0 - a) * key) / a, 0.0, 255.0)
+
+    # despill: take the leftover key excess off edge pixels
+    spill = dominance(colour, kind)
+    affected = near & (spill > margin)
+    channels = (1,) if kind == "green" else (0, 2)
+    for channel in channels:
+        plane = colour[..., channel]
+        plane[affected] = np.clip(plane[affected] - (spill[affected] - margin), 0.0, 255.0)
+
+    out[..., :3] = np.round(colour).astype(np.uint8)
+    out[..., 3] = np.minimum(np.round(alpha * 255), rgba[..., 3]).astype(np.uint8)
+    out[out[..., 3] == 0] = 0
+    return out
+
+
+def fringe_share(rgba: np.ndarray, kind: str) -> float:
+    """Share of the outer edge ring of the artwork that still leans to the key."""
+    solid = rgba[..., 3] >= limits.EMPTY_ALPHA.value
+    ring = solid & ndimage.binary_dilation(~solid, structure=EIGHT)
+    if not ring.any() or kind not in KEYS:
+        return 0.0
+    return float((dominance(rgba[..., :3], kind)[ring] > limits.FRINGE_DOMINANCE.value).mean())
+
+
+def key_like_material(rgba: np.ndarray, kind: str) -> float:
+    """Share of the artwork's interior that is coloured like the key (e.g. a green cloak on green)."""
+    solid = rgba[..., 3] >= 250
+    interior = ndimage.binary_erosion(solid, structure=EIGHT, iterations=int(limits.EDGE_RADIUS.value) + 1)
+    if not interior.any() or kind not in KEYS:
+        return 0.0
+    return float((dominance(rgba[..., :3], kind)[interior] > limits.KEY_MIN_DOMINANCE.value).mean())

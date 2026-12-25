@@ -1,0 +1,148 @@
+"""Anchors (ground contact), alignment, and the single per-sheet scale."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+import numpy as np
+from PIL import Image
+
+from . import limits
+from .segment import Frame
+
+ALIGNED_MOTIONS = ("walk", "idle")
+HEAD_FRACTION = 0.35  # agent-sprite-forge sheet_qc head_frac
+FEET_FRACTION = 0.10
+
+
+@dataclass
+class Anchored:
+    frame: Frame
+    ax: float  # relative to the cell's top-left, source pixels
+    by: float
+    height: int
+
+
+@dataclass
+class Placement:
+    out_cell: tuple[int, int]
+    scale: float
+    ax: float  # anchor inside every output cell
+    by: float
+    cells: dict  # (row, col) -> RGBA array of out_cell size
+    bounce: dict  # (row, col) -> output px above the row's ground line (<= 0)
+    drift: float  # worst alpha-centroid error introduced by the resize, output px
+
+
+def measure(frame: Frame, anchor_x: str, cell_width: int, ignore: np.ndarray | None = None) -> Anchored:
+    """Ground line from the lowest solid pixel; x from the head (or feet, or cell centre)."""
+    alpha = frame.rgba[..., 3]
+    mask = frame.mask if ignore is None else frame.mask & ~ignore
+    if not mask.any():
+        mask = frame.mask
+    solid = mask & (alpha >= 128)
+    if not solid.any():
+        solid = mask if mask.any() else alpha > 0
+    ys, xs = np.nonzero(solid)
+    top, bottom = ys.min(), ys.max() + 1
+    height = int(bottom - top)
+    if anchor_x == "cell":
+        ax = cell_width / 2
+    else:
+        band = (ys < top + HEAD_FRACTION * height) if anchor_x == "head" \
+            else (ys >= bottom - max(1.0, FEET_FRACTION * height))
+        weight = alpha[ys[band], xs[band]].astype(np.float64)
+        ax = frame.x + float(((xs[band] + 0.5) * weight).sum() / weight.sum())
+    return Anchored(frame, float(ax), float(frame.y + bottom), height)
+
+
+def match_height(items: list[Anchored], column: int, anchor_x: str, cell_width: int) -> list[Anchored]:
+    """Opt-in: rescale the frames of one column to the height of the first frame in their row."""
+    reference = {}
+    for item in sorted(items, key=lambda a: a.frame.col):
+        reference.setdefault(item.frame.row, item.height)
+    result = []
+    for item in items:
+        if item.frame.col != column or item.height == reference[item.frame.row]:
+            result.append(item)
+            continue
+        factor = reference[item.frame.row] / item.height
+        frame = item.frame
+        size = (max(1, round(frame.rgba.shape[1] * factor)), max(1, round(frame.rgba.shape[0] * factor)))
+        rgba = np.array(Image.fromarray(frame.rgba).resize(size, Image.LANCZOS))
+        rgba[rgba[..., 3] == 0] = 0
+        scaled = replace(frame, rgba=rgba, mask=rgba[..., 3] >= limits.EMPTY_ALPHA.value,
+                         x=round(item.ax + (frame.x - item.ax) * factor),
+                         y=round(item.by + (frame.y - item.by) * factor))
+        result.append(measure(scaled, anchor_x, cell_width))
+    return result
+
+
+def fit_scale(items: list[Anchored], cell: tuple[int, int], out_cell: tuple[int, int],
+              motion: str, padding: int) -> tuple[float, dict]:
+    """One scale for the sheet and each frame's offset on a shared source canvas."""
+    cw, ch = cell
+    row_ground = {}
+    for item in items:
+        row_ground[item.frame.row] = max(item.by, row_ground.get(item.frame.row, item.by))
+    anchors = {}
+    for item in items:
+        if motion in ALIGNED_MOTIONS:
+            anchors[id(item)] = (item.ax, item.by)
+        else:  # keep lunges and jumps: every frame of a row shares one anchor
+            anchors[id(item)] = (cw / 2, row_ground[item.frame.row])
+    left = right = top = bottom = 0.0
+    for item in items:
+        ax, by = anchors[id(item)]
+        height, width = item.frame.rgba.shape[:2]
+        left = max(left, ax - item.frame.x)
+        right = max(right, item.frame.x + width - ax)
+        top = max(top, by - item.frame.y)
+        bottom = max(bottom, item.frame.y + height - by)
+    ground = float(np.median(list(row_ground.values()))) if row_ground else ch
+    canvas_w = int(np.ceil(max(cw, 2 * max(left, right) + 2)))
+    anchor_y = int(np.ceil(max(top, ground) + 1))
+    canvas_h = int(np.ceil(max(ch, anchor_y + bottom + 1)))
+    out_w, out_h = out_cell
+    scale = min((out_w - 2 * padding) / canvas_w, (out_h - 2 * padding) / canvas_h)
+    return scale, {"canvas": (canvas_w, canvas_h), "anchor": (canvas_w / 2, anchor_y),
+                   "anchors": anchors, "row_ground": row_ground}
+
+
+def _centroid(alpha: np.ndarray) -> np.ndarray:
+    weight = alpha.astype(np.float64)
+    total = weight.sum()
+    if total == 0:
+        return np.zeros(2)
+    ys, xs = np.indices(alpha.shape)
+    return np.array([((xs + 0.5) * weight).sum(), ((ys + 0.5) * weight).sum()]) / total
+
+
+def place(items: list[Anchored], cell: tuple[int, int], out_cell: tuple[int, int],
+          motion: str, padding: int) -> Placement:
+    scale, layout = fit_scale(items, cell, out_cell, motion, padding)
+    canvas_w, canvas_h = layout["canvas"]
+    canvas_ax, canvas_by = layout["anchor"]
+    size = (max(1, round(canvas_w * scale)), max(1, round(canvas_h * scale)))
+    sx, sy = size[0] / canvas_w, size[1] / canvas_h
+    off = ((out_cell[0] - size[0]) // 2, (out_cell[1] - size[1]) // 2)
+    cells, bounce, drift = {}, {}, 0.0
+    for item in items:
+        ax, by = layout["anchors"][id(item)]
+        height, width = item.frame.rgba.shape[:2]
+        x = round(canvas_ax - ax + item.frame.x)
+        y = round(canvas_by - by + item.frame.y)
+        canvas = np.zeros((canvas_h, canvas_w, 4), np.uint8)
+        canvas[y:y + height, x:x + width] = item.frame.rgba
+        # Pillow premultiplies RGBA itself (S13): do not premultiply again.
+        small = np.array(Image.fromarray(canvas).resize(size, Image.LANCZOS))
+        small[small[..., 3] == 0] = 0
+        out = np.zeros((out_cell[1], out_cell[0], 4), np.uint8)
+        out[off[1]:off[1] + size[1], off[0]:off[0] + size[0]] = small
+        key = (item.frame.row, item.frame.col)
+        cells[key] = out
+        bounce[key] = round((item.by - layout["row_ground"][item.frame.row]) * sy, 2)
+        expected = _centroid(canvas[..., 3]) * (sx, sy)
+        drift = max(drift, float(np.abs(_centroid(small[..., 3]) - expected).max()))
+    return Placement(out_cell, scale, round(off[0] + canvas_ax * sx, 2), round(off[1] + canvas_by * sy, 2),
+                     cells, bounce, round(drift, 4))
