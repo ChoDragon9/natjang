@@ -23,6 +23,8 @@ class Background:
     kind: str                     # "green" | "magenta" | "transparent" | "unknown"
     key: np.ndarray | None = None  # estimated RGB of the backdrop
     ring_share: float = 0.0
+    suspect: str | None = None     # key colour is plentiful in a see-through input, but it was kept
+    cut_plate: bool = False        # a screen plate inside a see-through border was taken as backdrop
 
     @property
     def label(self) -> str | None:
@@ -54,6 +56,46 @@ def ring_mask(height: int, width: int) -> np.ndarray:
     return mask
 
 
+def plate_key(rgba: np.ndarray, kind: str) -> tuple[np.ndarray | None, np.ndarray]:
+    """(key colour if ``kind`` is plentiful among the opaque pixels else None, mask of those pixels)."""
+    declared = np.array(KEYS[kind], np.float32)
+    rgb = rgba[..., :3].astype(np.float32)
+    near = (rgba[..., 3] >= limits.OPAQUE_ALPHA.value) \
+        & (np.linalg.norm(rgb - declared, axis=2) <= limits.KEY_SEARCH.value)
+    if near.sum() / near.size < limits.KEY_MIN_SHARE.value:
+        return None, near
+    key = np.median(rgb[near], axis=0).astype(np.float32)
+    if float(dominance(key, kind)) < limits.KEY_MIN_DOMINANCE.value:
+        return None, near
+    return key, near
+
+
+def is_plate(rgba: np.ndarray, near: np.ndarray) -> bool:
+    """True when the opaque area is framed by the key colour on all four sides of its bounding box,
+    as a screen sheet with a see-through margin is. Artwork on transparency has an irregular outline."""
+    ys, xs = np.nonzero(rgba[..., 3] >= limits.OPAQUE_ALPHA.value)
+    if not len(ys):
+        return False
+    top, bottom, left, right = ys.min(), ys.max(), xs.min(), xs.max()
+    sides = (near[top, left:right + 1], near[bottom, left:right + 1],
+             near[top:bottom + 1, left], near[top:bottom + 1, right])
+    return all(bool(side.all()) for side in sides)
+
+
+def _see_through(rgba: np.ndarray, share: float) -> Background:
+    """An input that already has transparency: cut a screen colour out only if it is clearly a plate.
+    Keeping artwork by mistake costs a re-run with --key; erasing it by mistake loses it."""
+    suspect = None
+    for kind in KEYS:
+        key, near = plate_key(rgba, kind)
+        if key is None:
+            continue
+        if is_plate(rgba, near):
+            return Background(kind, key, float(near.sum()) / near.size, cut_plate=True)
+        suspect = suspect or kind
+    return Background("transparent", ring_share=share, suspect=suspect)
+
+
 def detect_background(rgba: np.ndarray) -> Background:
     """Decide from a border band, not four corner pixels."""
     ring = ring_mask(*rgba.shape[:2])
@@ -61,16 +103,7 @@ def detect_background(rgba: np.ndarray) -> Background:
     alpha = rgba[..., 3][ring]
     empty_share = float((alpha < limits.EMPTY_ALPHA.value).sum()) / total
     if empty_share >= limits.TRANSPARENT_RING_SHARE.value:
-        # a keyed sheet with a transparent border still has a large opaque key area inside
-        opaque = rgba[..., :3][rgba[..., 3] >= limits.OPAQUE_ALPHA.value].astype(np.float32)
-        for kind, declared in KEYS.items():
-            near = np.linalg.norm(opaque - np.array(declared, np.float32), axis=1) <= limits.KEY_SEARCH.value
-            share = float(near.sum()) / (rgba.shape[0] * rgba.shape[1])
-            if share >= limits.KEY_MIN_SHARE.value:
-                key = np.median(opaque[near], axis=0).astype(np.float32)
-                if float(dominance(key, kind)) >= limits.KEY_MIN_DOMINANCE.value:
-                    return Background(kind, key, share)
-        return Background("transparent", ring_share=empty_share)
+        return _see_through(rgba, empty_share)
     samples = rgba[..., :3][ring][alpha >= limits.OPAQUE_ALPHA.value].astype(np.float32)
     best = Background("unknown")
     for kind, declared in KEYS.items():

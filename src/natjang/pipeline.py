@@ -52,11 +52,14 @@ def safe_stem(name: str) -> str:
 
 def _background(rgba: np.ndarray, option: str) -> chroma.Background:
     found = chroma.detect_background(rgba)
-    if option == "auto" or found.kind == option:
+    if option == "auto":
         return found
     if option == "transparent":
         return chroma.Background("transparent")
-    return chroma.Background(option, np.array(chroma.KEYS[option], np.float32))
+    if found.kind == option:
+        return found
+    estimated = chroma.plate_key(rgba, option)[0] if found.kind == "transparent" else None
+    return chroma.Background(option, np.array(chroma.KEYS[option], np.float32) if estimated is None else estimated)
 
 
 def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, source_format: str):
@@ -120,6 +123,26 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
                                 "배경이 초록, 마젠타, 투명 중 무엇인지 알 수 없어 처리하지 못했습니다.", level="error",
                                 next_action="단색 초록/마젠타 배경으로 다시 생성하거나 --key 를 지정하세요."))
         return Sheet(item, findings)
+    colour_names = {"green": "초록", "magenta": "마젠타"}
+    if background.suspect:
+        findings.append(finding(
+            "key_colour_kept",
+            f"투명 입력에 {colour_names[background.suspect]} 화소가 많지만 네모난 배경판이 아니어서 그림으로 보고 지우지 않았습니다.",
+            limit=limits.KEY_MIN_SHARE,
+            next_action=f"배경이 맞다면 --key {background.suspect} 를 주세요. 그림이 맞다면 --key transparent 로 이 경고를 끕니다."))
+    elif background.kind in chroma.KEYS and options.key == "auto" and not background.cut_plate \
+            and (loaded.rgba[..., 3] < limits.EMPTY_ALPHA.value).any():
+        # mostly a screen at the border, but something was already see-through: it may be artwork
+        findings.append(finding(
+            "key_cut_with_clear_pixels",
+            f"투명한 곳이 있는 입력에서 {colour_names[background.kind]} 배경을 지웠습니다. 그 색이 그림이었다면 지워졌을 수 있습니다.",
+            limit=limits.KEY_MIN_SHARE,
+            next_action=f"strip.png를 확인하세요. 그림이면 --key transparent, 배경이 맞으면 --key {background.kind} 로 이 경고를 끕니다."))
+    if background.cut_plate and options.key == "auto":
+        findings.append(finding(
+            "key_plate_removed",
+            f"투명 여백 안의 네모난 {colour_names[background.kind]} 판을 배경으로 보고 지웠습니다.",
+            limit=limits.KEY_MIN_SHARE, next_action="그 판이 그림이면 --key transparent 를 주세요."))
 
     keyed, mark, mark_mask, mark_findings = _watermark(
         loaded.rgba, background, options.remove_mark, loaded.info["format"])
@@ -172,6 +195,15 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     frames, split_findings = segment.split(keyed, cols, rows, expected=options.frames, ignore=mark_mask)
     findings += split_findings
 
+    crowded = {f"r{f.row}c{f.col}": n for f in frames if (n := segment.pose_blobs(f.mask)) > 1}
+    if crowded:
+        listed = ", ".join(f"{name}({n}개)" for name, n in list(crowded.items())[:8])
+        findings.append(finding(
+            "several_figures",
+            f"한 칸에 큰 덩어리가 둘 이상입니다: {listed}. 프레임 시트가 아니거나(파츠 시트·아틀라스) 격자가 틀렸을 수 있습니다.",
+            value=max(crowded.values()), limit=limits.POSE_BLOB_SHARE,
+            next_action="--grid 를 확인하세요. 파츠 시트·아틀라스면 결과를 쓰지 마세요. 몸에서 떨어진 무기·이펙트라면 strip.png를 확인한 뒤 쓰면 됩니다."))
+
     for frame in frames:  # margin of zero against the sheet or the cell
         xs, ys = segment.edges(width, cols), segment.edges(height, rows)
         cw, ch = xs[frame.col + 1] - xs[frame.col], ys[frame.row + 1] - ys[frame.row]
@@ -216,6 +248,10 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     if max(cell) < long_side:
         findings.append(finding("upscaled", f"원본 칸 {max(cell)}px가 목표 {long_side}px보다 작아 확대됩니다.",
                                 next_action="더 큰 해상도로 생성하거나 작은 프리셋을 쓰세요."))
+    elif max(cell) > long_side:
+        findings.append(finding("downscaled",
+                                f"원본 칸 {cell[0]}x{cell[1]}px를 {out_cell[0]}x{out_cell[1]}px로 줄입니다. 원본에서 잰 좌표는 결과에 맞지 않습니다.",
+                                level="note", next_action="원본 크기가 필요하면 natjang 결과 대신 원본을 쓰세요."))
     if not frames:
         return Sheet(item, findings, cols, rows, directions)
     if 2 * options.padding >= min(out_cell):

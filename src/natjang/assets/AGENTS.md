@@ -15,6 +15,11 @@ natjang manifest out --json                           # manifest.json 재생성�
 
 - 격자는 생략하면 추정합니다. 알고 있으면 반드시 `--grid 열x행`으로 주세요.
 - 걷기 시트가 "중립, 왼발, 중립, 오른발" 순서면 `--cadence neutral`을 주세요.
+- 뼈대용 파츠 시트·아틀라스는 natjang에 넣지 마세요. `several_figures`가 나오면 격자부터 확인하고, 파츠 시트라면 결과를 쓰지 마세요.
+  떨어진 무기·이펙트가 있는 정상 프레임도 이 경고를 받으니 `strip.png`로 가르세요. 경고가 없다고 파츠 시트가 아닌 것은 아닙니다.
+- `key_cut_with_clear_pixels`는 투명한 곳이 있는 입력에서 키색을 지웠다는 뜻입니다. `strip.png`에서 빠진 곳을 확인하세요.
+- `key_colour_kept`는 투명 입력의 초록·마젠타를 그림으로 보고 남겼다는 뜻입니다. 배경이 맞을 때만 `--key`를 주세요.
+- `downscaled`(참고)가 있으면 원본에서 잰 좌표는 결과에 맞지 않습니다.
 - 대기는 `--motion idle`, 공격처럼 몸이 앞으로 나가는 동작은 `--motion attack`입니다.
 - 행이 8개면 방향은 S,SW,W,NW,N,NE,E,SE이고, 다르면 `--directions`로 알려 주세요.
 
@@ -30,7 +35,7 @@ natjang manifest out --json                           # manifest.json 재생성�
 
 `--json`이면 stdout에는 JSON만 나옵니다(옵션 오류 포함). `status`, `items[]`, `warnings[]`를 읽으세요.
 
-`level: "note"`는 판정에 넣지 않은 참고입니다(`grid_guessed`, `directions_unnamed`, `stride_unjudged`, `edge_key_colour`).
+`level: "note"`는 판정에 넣지 않은 참고입니다(`grid_guessed`, `directions_unnamed`, `stride_unjudged`, `edge_key_colour`, `downscaled`).
 pass여도 `stride_unjudged`가 있으면 왼발·오른발은 확인되지 않은 것이니 그렇게 알리세요.
 
 ## WARN을 받았을 때

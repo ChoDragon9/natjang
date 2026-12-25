@@ -3,6 +3,7 @@
 import io
 
 import numpy as np
+import pytest
 from PIL import Image, ImageDraw
 from scipy import ndimage
 
@@ -152,3 +153,102 @@ def test_key_colour_on_a_clear_edge_is_noted(run):
         cells.append(Image.fromarray(a))
     result = run(synth.sheet([cells], None))
     assert "edge_key_colour" in result.codes and result.code == 0
+
+
+GREENISH = [(90, 220, 51), (40, 110, 40), (235, 60, 220)]  # bright green, dark green, pink
+
+
+def _blob(colour, size=256, margin=28, shape="ellipse", outline=(20, 20, 20)):
+    """Deliberately wrong bait: artwork in a screen colour on a see-through background."""
+    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = getattr(ImageDraw.Draw(image), shape)
+    draw([margin, margin, size - 1 - margin, size - 1 - margin], fill=colour + (255,),
+         outline=None if outline is None else outline + (255,), width=4)
+    return image
+
+
+def _solid(image):
+    return int((np.array(image)[..., 3] == 255).sum())
+
+
+@pytest.mark.parametrize("colour", GREENISH)
+@pytest.mark.parametrize("outline", [(20, 20, 20), None])
+def test_screen_coloured_art_on_transparency_is_not_erased(run, colour, outline):
+    art = _blob(colour, outline=outline)
+    result = run(art, "--lossless", "--grid", "1x1")
+    assert result.item["chroma"] == "transparent"
+    assert "key_colour_kept" in result.codes and result.code == 3
+    out = np.array(Image.open(result.out / "sheet.webp").convert("RGBA"))
+    share_before = _solid(art) / (256 * 256)
+    assert (out[..., 3] == 255).sum() / out[..., 3].size > 0.8 * share_before
+
+
+def test_art_touching_the_edges_is_not_erased():
+    art = np.array(_blob((90, 220, 51), size=100, margin=0))
+    background = chroma.detect_background(art)
+    assert background.kind == "transparent"
+    assert np.array_equal(chroma.key_out(art, background)[..., 3], art[..., 3])
+
+
+def test_outlined_green_box_is_art_not_a_screen():
+    art = np.array(_blob((90, 220, 51), shape="rectangle"))
+    assert chroma.detect_background(art).kind == "transparent"
+
+
+def test_saying_the_key_decides(run):
+    art = _blob((90, 220, 51))
+    kept = run(art, "--key", "transparent", "--grid", "1x1")
+    assert "key_colour_kept" not in kept.codes and kept.code == 0
+    cut = run(art, "--key", "green", "--grid", "1x1")
+    assert cut.item["chroma"] == "#00FF00"
+
+
+def _framed(cells, background, margin=9):
+    framed = np.array(synth.sheet(cells, background))
+    framed[:margin] = framed[-margin:] = framed[:, :margin] = framed[:, -margin:] = 0
+    return Image.fromarray(framed)
+
+
+def test_screen_plate_inside_a_clear_margin_is_cut_and_said(run, good):
+    result = run(_framed(good, (35, 183, 27)), "--grid", "4x4")
+    assert "key_plate_removed" in result.codes and result.code == 3
+    out = np.array(Image.open(result.out / "sheet.webp").convert("RGBA"))
+    assert (out[..., 3] == 0).mean() > 0.5
+
+
+def test_art_over_the_plate_edge_keeps_everything_until_told(run, good):
+    image = _framed(good, (35, 183, 27))
+    ImageDraw.Draw(image).rectangle([0, 100, 40, 130], fill=(150, 90, 50, 255))
+    kept = run(image, "--grid", "4x4")
+    assert kept.item["chroma"] == "transparent" and "key_colour_kept" in kept.codes
+    # an off-green plate needs the key estimated from the plate, not the declared pure green
+    told = run(image, "--grid", "4x4", "--key", "green")
+    out = np.array(Image.open(told.out / "sheet.webp").convert("RGBA"))
+    assert (out[..., 3] == 0).mean() > 0.5
+
+
+@pytest.mark.parametrize("damage", ["one pixel", "rounded corners", "gutters"])
+def test_screen_with_a_few_clear_pixels_is_still_keyed_and_said(run, good, damage):
+    framed = np.array(synth.sheet(good))
+    if damage == "one pixel":
+        framed[0, 0] = 0
+    elif damage == "rounded corners":
+        for ys in (slice(0, 12), slice(-12, None)):
+            for xs in (slice(0, 12), slice(-12, None)):
+                framed[ys, xs] = 0
+    else:
+        framed[254:258] = framed[:, 254:258] = 0
+    result = run(Image.fromarray(framed), "--grid", "4x4")
+    assert result.item["chroma"] == "#00FF00"
+    assert "key_cut_with_clear_pixels" in result.codes and result.code == 3
+
+
+def test_hole_in_a_filled_tile_is_not_cut_silently(run):
+    tile = Image.new("RGBA", (256, 256), (60, 200, 60, 255))
+    draw = ImageDraw.Draw(tile)
+    draw.ellipse([70, 70, 185, 185], fill=(0, 0, 0, 0))
+    draw.rectangle([20, 20, 50, 60], fill=(150, 90, 50, 255))
+    result = run(tile, "--grid", "1x1")
+    assert "key_cut_with_clear_pixels" in result.codes and result.code == 3
+    kept = run(tile, "--grid", "1x1", "--key", "transparent")
+    assert kept.item["chroma"] == "transparent"

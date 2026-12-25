@@ -19,6 +19,7 @@
 | 4 | 색·비트 형식 | JPEG, 16비트, 팔레트, 색 프로파일, EXIF 회전을 어떻게 바꿀지 정하고 보고 | 요구 [S50] | q75 JPEG 초록 시트, Display-P3 PNG, 16비트 PNG | 구현(변환 후 보고) · test_conversions_are_reported, test_jpeg_green_sheet · Display-P3와 16비트 RGB 예는 없음 |
 | 5 | 배경 상태 | 초록 / 마젠타 / 이미 투명 / 판별 불가를 정답대로 | 요구 | 알파가 전부 255인 RGBA, 가짜 체커보드, 흰 배경 | 구현 · test_background_kinds, test_unknown_background_fails(판별 불가는 error, 종료 코드 1). 판별에 쓰는 값은 선례와 잠정 |
 | 6 | 빈 픽셀 | 투명 입력의 bbox·분리에서 `alpha < 16`은 빈 것 | 확정 [S2] (키잉 결과에는 선례) | 알파 1~15 안개가 두 칸을 이음 | 구현 · test_faint_haze_does_not_join_cells |
+| 43 | 한 칸에 인물 하나 | 한 칸에서 `max(120px, 가장 큰 덩어리의 20%)` 이상인 덩어리가 둘 이상이면 WARN(`several_figures`) | 선례 [S52] (숫자만 가져옴. 거기서는 프레임 수를 알 때 씨앗을 고르는 값이고, 칸을 경고하는 데 쓰는 것은 natjang의 선택) | 떨어진 파츠 15개를 둔 그림(투명·초록), 4x4 시트를 2x2로 읽기. 작은 떨어진 물건 하나는 경고하지 않아야 함 | 일부 · test_parts_sheet_does_not_pass, test_wrong_grid_shows_two_figures_in_a_cell, test_one_figure_with_a_small_loose_part_is_not_a_parts_sheet. 큰 조각 하나에 작은 조각들, 조각마다 한 칸인 추정 격자는 놓침 |
 
 ### 매트(배경 제거)
 
@@ -28,6 +29,8 @@
 | 8 | 본색 보존 | 값 미정 | 잠정 | 초록 배경의 초록 망토, 마젠타 배경의 분홍 보석 | 일부 · test_green_costume_survives_green_screen, test_bright_green_costume_is_kept_and_reported. 키색에서 48 안쪽인 색은 지워지고, 가장자리 3px는 반투명해질 수 있음 |
 | 9 | 갇힌 배경 제거 | 값 미정 | 잠정 | 허리에 손 올린 팔 안쪽 | 구현 · test_enclosed_hole_is_removed |
 | 10 | 바깥 가장자리의 키색 잔류 | 1% 초과 시 WARN. 마젠타 압축 영상 1개에서 나온 값 | 선례 [S9][S10] | 디스필을 끈 결과 | 구현(자체 점검) · test_fringe_warns_when_despill_is_off. 디스필이 같은 화소를 고치므로 정상 동작에서는 0. 투명 입력은 note만 |
+| 44 | 투명 입력 속의 키색 | 키색이 많아도, 불투명 영역의 바깥 네 변이 모두 키색인 네모 판일 때만 지움(지우면 WARN `key_plate_removed`). 아니면 두고 WARN `key_colour_kept`. 테두리가 대부분 키색인데 투명한 곳이 있으면 지우고 WARN `key_cut_with_clear_pixels` | 요구(그림을 잃지 않는다), 키색 비율 12%는 선례(원래는 테두리 띠 비율, 여기서는 그림 전체에 적용) | 투명 배경의 초록·짙은 초록·분홍 원(테두리 선 있음/없음), 가장자리에 닿는 원, 테두리 선 있는 초록 네모, 판의 변을 넘는 그림 | 구현 · test_screen_coloured_art_on_transparency_is_not_erased, test_art_touching_the_edges_is_not_erased, test_outlined_green_box_is_art_not_a_screen, test_screen_plate_inside_a_clear_margin_is_cut_and_said, test_art_over_the_plate_edge_keeps_everything_until_told, test_screen_with_a_few_clear_pixels_is_still_keyed_and_said, test_hole_in_a_filled_tile_is_not_cut_silently |
+| 45 | 줄여서 내보냄 | 원본 칸이 출력 칸보다 크면 note(`downscaled`). 판정에 안 씀 | 요구(알림) | 512px 칸 시트 | 구현 · test_shrinking_is_said_and_does_not_decide |
 
 ### 화질
 
@@ -155,3 +158,4 @@
 - S49 https://pillow.readthedocs.io/en/stable/_sources/reference/Image.rst.txt
 - S50 https://w3.org/TR/PNG/
 - S51 https://raw.githubusercontent.com/0x0funky/agent-sprite-forge/main/skills/generate2dsprite/references/processing.md
+- S52 https://raw.githubusercontent.com/aldegad/sprite-gen/main/sprite_gen/frames/extract.py

@@ -1,6 +1,7 @@
 """Criteria 16-23: grid, frame separation, ground line, scale."""
 
 import numpy as np
+import pytest
 from PIL import Image, ImageDraw
 
 import synth
@@ -131,3 +132,42 @@ def test_blank_column_or_row_is_not_read_as_a_smaller_grid(run, good):
 def test_long_row_and_too_many_expected(run, good):
     assert run(synth.sheet([synth.walk_cycle() * 5]), command="inspect").item["grid"] == "20x1"
     assert "frame_count" in run(synth.sheet(good), "--frames", "20").codes
+
+
+def _parts_sheet(background=None):
+    """Deliberately wrong input: 15 separate parts on one picture, as a rig atlas has."""
+    image = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0) if background is None else background + (255,))
+    draw = ImageDraw.Draw(image)
+    for i in range(15):
+        x, y = 40 + (i % 5) * 190, 60 + (i // 5) * 320
+        draw.rectangle([x, y, x + 90 + i * 3, y + 150], fill=(150, 90, 50, 255))
+    return image
+
+
+@pytest.mark.parametrize("background", [None, (0, 255, 0)])
+def test_parts_sheet_does_not_pass(run, background):
+    result = run(_parts_sheet(background), "--grid", "1x1")
+    assert "several_figures" in result.codes and result.code == 3
+
+
+def test_wrong_grid_shows_two_figures_in_a_cell(run, good):
+    result = run(synth.sheet(good), "--grid", "2x2")
+    assert "several_figures" in result.codes
+
+
+def test_one_figure_with_a_small_loose_part_is_not_a_parts_sheet(run, good):
+    armed = []
+    for cell in good[0]:
+        cell = cell.copy()
+        ImageDraw.Draw(cell).rectangle([200, 100, 210, 130], fill=(120, 120, 130, 255))
+        armed.append(cell)
+    result = run(synth.sheet([armed]), "--grid", "4x1")
+    assert "several_figures" not in result.codes
+
+
+def test_shrinking_is_said_and_does_not_decide(run, good):
+    big = run(synth.sheet([[c.resize((512, 512)) for c in good[0]]], size=512), "--grid", "4x1")
+    notes = [w for w in big.payload["warnings"] if w["code"] == "downscaled"]
+    assert notes and notes[0]["level"] == "note"
+    same = run(synth.sheet(good), "--grid", "4x4")
+    assert "downscaled" not in same.codes

@@ -53,6 +53,11 @@ DUP_IOU = Limit(0.95, "precedent", "agent-sprite-forge sheet_qc near_duplicates 
 DUP_COLOUR_L1 = Limit(0.15, "precedent", "agent-sprite-forge sheet_qc near_duplicates (S16)")
 DUP_SHIFT_GAME_PX = Limit(3.0, "precedent", "agent-sprite-forge sheet_qc: +-3 game px (S16)")
 
+# more than one figure in a cell (parts sheets, atlases, a wrong grid). The numbers are sprite-gen's
+# seed area, used there to pick a known number of poses; flagging a cell with them is natjang's own use.
+POSE_BLOB_SHARE = Limit(0.20, "precedent", "sprite-gen component seed area (S52)")
+POSE_BLOB_MIN = Limit(120, "precedent", "sprite-gen component seed area in px (S52)")
+
 # watermark
 MARK_SCORE = Limit(0.35, "precedent", "GeminiWatermarkTool kDetectionThreshold (S25)")
 MARK_SNAP = Limit(0.60, "precedent", "GeminiWatermarkTool snap confidence; also gates --remove-mark (S25)")

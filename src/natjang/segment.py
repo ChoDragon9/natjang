@@ -25,6 +25,16 @@ def art_mask(rgba: np.ndarray) -> np.ndarray:
     return rgba[..., 3] >= limits.EMPTY_ALPHA.value
 
 
+def pose_blobs(mask: np.ndarray) -> int:
+    """How many connected pieces are big enough to be a pose of their own (S52)."""
+    labels, count = ndimage.label(mask, structure=EIGHT)
+    if not count:
+        return 0
+    sizes = np.bincount(labels.ravel())[1:]
+    seed = max(limits.POSE_BLOB_MIN.value, limits.POSE_BLOB_SHARE.value * sizes.max())
+    return int((sizes >= seed).sum())
+
+
 def edges(length: int, parts: int) -> list[int]:
     """Cell boundaries; a size that does not divide evenly spreads the remainder."""
     return [round(i * length / parts) for i in range(parts + 1)]
