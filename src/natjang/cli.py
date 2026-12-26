@@ -71,6 +71,16 @@ def _mark_choice(text: str) -> bool | None:
     return None if text == "off" else True  # None: said off, unlike not said at all
 
 
+def _mark_at(text: str) -> tuple[int, int, int]:
+    try:
+        x, y, size = (int(v) for v in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"X,Y,크기 (정수 3개) 여야 합니다: {text}") from None
+    if x < 0 or y < 0 or not 16 <= size <= 192:  # the size range GeminiWatermarkTool searches is 16..160
+        raise argparse.ArgumentTypeError(f"X,Y 는 0 이상, 크기는 16~192 여야 합니다: {text}")
+    return x, y, size
+
+
 def build_parser() -> Parser:
     parser = Parser(prog="natjang", allow_abbrev=False,
                     description="AI가 만든 스프라이트 시트를 검수해 종료 코드로 알리고 후처리합니다. 종료 코드: 0 pass, 1 error, 2 usage, 3 warn, 4 fail")
@@ -142,6 +152,8 @@ def build_parser() -> Parser:
                       metavar="auto|gemini|off", help="auto와 gemini는 --remove-mark 와 같음")
     process.add_argument("--trust-mark-spot", action="store_true",
                          help="손대지 않은 제미나이 출력이면: --remove-mark 를 켜고, 별 자리를 잰 크기에서는 점수가 낮아도 그 자리의 별을 지움")
+    process.add_argument("--mark-at", type=_mark_at, metavar="X,Y,크기",
+                         help="줄이거나 잘라 낸 그림처럼 별 자리를 알 수 없을 때: --remove-mark 를 켜고, 알려 준 자리의 별을 지움")
     process.add_argument("--keyed-png", action="store_true", help="배경만 지운 원본 크기 PNG도 저장")
     process.add_argument("--keyed-png-only", action="store_true",
                          help="배경만 지운 원본 크기 PNG만 저장 (시트·strip·GIF·manifest 없음, 검사는 그대로)")
@@ -172,7 +184,9 @@ def _options(args) -> pipeline.Options:
         grid=args.grid, frames=args.frames, motion=args.motion, cadence=args.cadence, key=args.key,
         preset=args.preset, cell=args.cell, padding=args.padding, anchor_x=args.anchor_x,
         match_height=args.match_height, directions=args.directions, fps=args.fps, fade_warn=args.fade_warn,
-        remove_mark=bool(getattr(args, "remove_mark", False)) or getattr(args, "trust_mark_spot", False),
+        remove_mark=bool(getattr(args, "remove_mark", False)) or getattr(args, "trust_mark_spot", False)
+        or getattr(args, "mark_at", None) is not None,
+        mark_at=getattr(args, "mark_at", None),
         trust_mark_spot=getattr(args, "trust_mark_spot", False), quality=getattr(args, "q", 85),
         lossless=getattr(args, "lossless", False), key_mode=args.key_mode, hole_threshold=args.hole_threshold,
         hole_min_px=args.hole_min_px, despill=args.despill, min_cc_px=args.min_cc_px,
@@ -192,6 +206,8 @@ def _conflict(args) -> str | None:
     """Options that --parts or --keyed-png-only would silently ignore."""
     if getattr(args, "trust_mark_spot", False) and args.remove_mark is None:
         return "--trust-mark-spot 는 별을 지우는 옵션이라 --remove-watermark off 와 함께 쓸 수 없습니다"
+    if getattr(args, "mark_at", None) is not None and args.remove_mark is None:
+        return "--mark-at 은 별을 지우는 옵션이라 --remove-watermark off 와 함께 쓸 수 없습니다"
     if getattr(args, "rects", None) is not None and getattr(args, "keyed_png_only", False):
         return "--rects 는 파츠 PNG와 목록도 쓰므로 --keyed-png-only 와 함께 쓸 수 없습니다"
     sheet_only = ("frames_png", "max_bytes", "lossless", "cell")
@@ -322,6 +338,9 @@ def run(args) -> dict:
     sources = inputs.collect(args.input, max_files=args.max_files,
                              max_bytes=args.max_mb * 1024 * 1024 if args.max_mb else None)
     protected = {s.origin for s in sources} | {Path(args.input).resolve()}
+    if getattr(args, "mark_at", None) is not None and len(sources) > 1:
+        raise NatjangError("mark_at_many_inputs", "--mark-at 은 그림 한 장에만 씁니다. 자리가 그림마다 다릅니다.",
+                           "별이 있는 그림 파일 하나를 입력으로 주세요.")
     if args.rects is not None:
         if Path(args.input).is_dir() or len(sources) != 1 or sources[0].origin != Path(args.input).resolve():
             raise NatjangError("rects_need_one_image", "--rects 는 그림 파일 한 장에만 씁니다.", "시트마다 목록을 따로 주세요.")

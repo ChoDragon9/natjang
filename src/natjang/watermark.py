@@ -16,11 +16,14 @@ from importlib import resources
 
 import numpy as np
 from PIL import Image
+from scipy import ndimage
 from scipy.signal import fftconvolve
 
 from . import limits
 
 TEMPLATES = (("v2", 36), ("v2", 48), ("v2", 96), ("v1", 48), ("v1", 96))
+FIT_SAME_SIZE = 2  # a listed size this close to the best match is kept
+FIT_REACH = 5  # how far fit() looks around a box, in position and side length
 NOISE_ALPHA = 6 / 255  # capture noise floor: median of the captures is 2..4
 
 
@@ -228,6 +231,156 @@ def find(rgba: np.ndarray) -> Mark | None:
         inside = _at_corner([("v2", 48, 96), ("v2", 48, 89)], width, height)
         best = _best_at(grey, inside, best.score) or best
     return best
+
+
+def colour_score(rgba: np.ndarray, mark: Mark) -> float:
+    """The match on the colour that separates a white star from what lies under it, instead of grey.
+    A white overlay adds alpha * (white - background), and the matched filter for a known signal in
+    correlated clutter weights the channels by K^-1 b (S66). On cream or sand the grey step is small
+    while blue moves a lot, and texture that moves all channels together cancels out."""
+    box = np.s_[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size]
+    weights = _colour_weights(rgba[box])
+    if weights is None:
+        return 0.0
+    plane = (rgba[box][..., :3].astype(np.float32) @ weights).astype(np.float32)
+    return float(_ncc(plane, alpha_map(mark.profile, mark.size))[0, 0])
+
+
+def _colour_weights(window: np.ndarray) -> np.ndarray | None:
+    """K^-1 (white - mean colour) over the opaque pixels, scaled so the plane stays in grey levels."""
+    pixels = window[..., :3][window[..., 3] >= limits.OPAQUE_ALPHA.value].astype(np.float64)
+    if len(pixels) < window.shape[0] * window.shape[1] // 2:  # mostly see-through: nothing to weigh
+        return None
+    cov = np.cov(pixels, rowvar=False) + np.eye(3) * limits.MARK_COLOUR_NOISE.value
+    weights = np.linalg.solve(cov, 255.0 - pixels.mean(axis=0))
+    total = np.abs(weights).sum()
+    return None if total <= 0 else (weights / total).astype(np.float32)
+
+
+def _colour_near(rgba: np.ndarray, profile: str, size: int, x: int, y: int, reach: int) -> Mark | None:
+    """Best colour match within reach pixels of (x, y), weighted by the window at (x, y)."""
+    height, width = rgba.shape[:2]
+    if x < 0 or y < 0 or x + size > width or y + size > height:
+        return None
+    weights = _colour_weights(rgba[y:y + size, x:x + size])
+    if weights is None:
+        return None
+    x0, y0 = max(0, x - reach), max(0, y - reach)
+    plane = (rgba[y0:y + size + reach, x0:x + size + reach, :3].astype(np.float32) @ weights).astype(np.float32)
+    scores = _ncc(plane, alpha_map(profile, size))
+    row, col = np.unravel_index(int(np.argmax(scores)), scores.shape)
+    col, row = int(x0 + col), int(y0 + row)
+    # the weights came from the window at (x, y): settle the last pixel with each window's own
+    near = [Mark(c, r, size, profile, 0.0, True) for r in range(row - 1, row + 2) for c in range(col - 1, col + 2)
+            if reach and 0 <= c <= width - size and 0 <= r <= height - size] or [Mark(col, row, size, profile, 0.0, True)]
+    for at in near:
+        at.score = colour_score(rgba, at)
+    return max(near, key=lambda at: at.score)
+
+
+def _unblends_clean(rgba: np.ndarray, mark: Mark) -> bool:
+    """Taking one star off leaves next to nothing star-like. A shape in the art stays or turns dark."""
+    return carries(rgba, mark) and abs(colour_score(unblend(rgba, mark), mark)) <= limits.MARK_LEFT.value
+
+
+def _steps(plane: np.ndarray) -> np.ndarray:
+    return np.hypot(ndimage.sobel(plane, 0), ndimage.sobel(plane, 1)).astype(np.float32)
+
+
+def fit(rgba: np.ndarray, mark: Mark, listed: bool = False) -> Mark:
+    """The size and place near a match where the star's shape and its edges agree best (the two
+    weights are GeminiWatermarkTool's, S69). Taking a star off at the wrong size leaves its rim, and a
+    resized picture need not have 36, 48 or 96. The box given is left unless removing the new one
+    leaves fewer edges behind. listed: the size comes from the table of known spots, so a match only a
+    pixel or two smaller or larger is taken for the art's doing and only the place is moved."""
+    first = _by_size(rgba, mark)
+    if not first:
+        return mark
+    best = max(first, key=lambda pair: pair[0])[1]
+    found = first + _by_size(rgba, best)  # again from there: a start at the edge of reach arrives
+    best = max(found, key=lambda pair: pair[0])[1]
+    if listed and abs(best.size - mark.size) <= FIT_SAME_SIZE:
+        same = [pair for pair in found if pair[1].size == mark.size]
+        best = max(same, key=lambda pair: pair[0])[1] if same else mark
+    return _calmer(rgba, mark, best)
+
+
+def _by_size(rgba: np.ndarray, mark: Mark) -> list[tuple[float, Mark]]:
+    """For each side length near the mark's, the best place for it and how good that is."""
+    height, width = rgba.shape[:2]
+    shape_weight, edge_weight = limits.MARK_SHAPE_WEIGHT.value, limits.MARK_EDGE_WEIGHT.value
+    found = []
+    for side in range(max(16, mark.size - FIT_REACH), mark.size + FIT_REACH + 1):
+        x, y = mark.x + (mark.size - side) // 2, mark.y + (mark.size - side) // 2
+        x, y = min(max(x, 0), width - side), min(max(y, 0), height - side)
+        weights = _colour_weights(rgba[y:y + side, x:x + side]) if x >= 0 and y >= 0 else None
+        if weights is None:
+            continue
+        x0, y0 = max(0, x - FIT_REACH), max(0, y - FIT_REACH)
+        plane = (rgba[y0:y + side + FIT_REACH, x0:x + side + FIT_REACH, :3].astype(np.float32) @ weights).astype(np.float32)
+        alpha = alpha_map(mark.profile, side)
+        value = shape_weight * _ncc(plane, alpha) + edge_weight * _ncc(_steps(plane), _steps(alpha))
+        row, col = np.unravel_index(int(np.argmax(value)), value.shape)
+        found.append((float(value[row, col]),
+                      Mark(int(x0 + col), int(y0 + row), side, mark.profile, mark.score, mark.expected_position)))
+    return found
+
+
+def _calmer(rgba: np.ndarray, given: Mark, other: Mark) -> Mark:
+    """Of two boxes, the one whose removal leaves fewer edges behind: the right one takes the star's
+    outline away, a wrong one leaves a rim or digs a dark one."""
+    if given.box == other.box:
+        return other
+    pad = 3
+    left, top = max(min(given.x, other.x) - pad, 0), max(min(given.y, other.y) - pad, 0)
+    crop = rgba[top:max(given.y + given.size, other.y + other.size) + pad,
+                left:max(given.x + given.size, other.x + other.size) + pad]
+
+    def edges(mark: Mark) -> float:
+        out = unblend(crop, Mark(mark.x - left, mark.y - top, mark.size, mark.profile, 0.0, False))
+        colour = out[..., :3].astype(np.float32)
+        return float(np.abs(np.diff(colour, axis=0)).sum() + np.abs(np.diff(colour, axis=1)).sum())
+
+    return other if edges(other) < edges(given) else given
+
+
+def find_colour(rgba: np.ndarray) -> Mark | None:
+    """A star that grey matching misses, only where a star is expected. Its score is the colour one."""
+    height, width = rgba.shape[:2]
+    margin = MEASURED_SPOTS.get((width, height))
+    if margin is not None:
+        spots, reach = [("v2", 48, width - margin - 48, height - margin - 48)], 0
+    else:
+        spots, reach = expected_positions(width, height), 3
+        if (width, height) in MEDIUM_MARGINS:
+            spots += _at_corner([("v2", 48, MEDIUM_MARGINS[width, height])], width, height)
+    found = [m for m in (_colour_near(rgba, *spot, reach) for spot in spots)
+             if m is not None and m.score >= limits.MARK_COLOUR.value]
+    if margin is None:  # the size of a spot nobody measured is a guess
+        found = [fit(rgba, m) for m in found]
+        for m in found:
+            m.score = colour_score(rgba, m)
+    found = [m for m in found if _unblends_clean(rgba, m)]
+    return max(found, key=lambda m: m.score, default=None)
+
+
+def at_given(rgba: np.ndarray, x: int, y: int, size: int) -> Mark | None:
+    """The star the user points at, for a resized or cropped picture where no spot is expected. Sizes
+    and places close to what was said are searched (as GeminiWatermarkTool --snap does, S67), and it is
+    taken only if it matches and comes off clean; otherwise None. The newer v2 look comes first: on
+    two stacked v2 stars the v1 shape also matches but takes off too little."""
+    height, width = rgba.shape[:2]
+    if x < 0 or y < 0 or x + size > width or y + size > height:
+        return None
+    for profile in ("v2", "v1"):
+        best = fit(rgba, Mark(x, y, size, profile, 0.0, False))
+        best.score = colour_score(rgba, best)
+        if best.score < limits.MARK_SNAP.value or not carries(rgba, best):
+            continue
+        out, _ = remove_trusted(rgba, best)
+        if abs(colour_score(out, best)) <= limits.MARK_LEFT.value:
+            return best
+    return None
 
 
 def find_elsewhere(rgba: np.ndarray) -> Mark | None:

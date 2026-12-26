@@ -86,6 +86,11 @@ MARK_FLOOR_SLACK = Limit(16.0, "provisional", "no source; grey levels of noise a
 MARK_FLOOR_SHARE = Limit(0.10, "provisional", "no source; on 16 sheets the true star count broke the floor on <=4% of pixels")
 MARK_EDGE_STEP = Limit(5.0, "provisional", "no source; grey step across the outline, >=8.6 for every star on 16 sheets")
 MARK_CANDIDATE = Limit(0.60, "provisional", "no source for a free search; listed as a candidate only")
+# the colour-weighted match (S66) has no published cut-off: the grey snap value, checked on real sheets
+MARK_COLOUR = Limit(0.60, "provisional", "no source for a colour-weighted score; 0 of 11,429 unmarked real windows")
+MARK_SHAPE_WEIGHT = Limit(0.5, "precedent", "GeminiWatermarkTool spatial NCC weight (S69)")
+MARK_EDGE_WEIGHT = Limit(0.3, "precedent", "GeminiWatermarkTool gradient NCC weight (S69)")
+MARK_COLOUR_NOISE = Limit(1.0, "provisional", "no source; grey levels^2 added to each channel so the weights stay finite")
 
 # output
 WEBP_MAX_SIDE = Limit(16383, "firm", "WebP FAQ (S19)")
