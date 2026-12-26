@@ -100,6 +100,8 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
   있다는 뜻입니다. 지웠어도 strip.png에서 그 자리를 확인하세요.
 - 색까지 봐서 찾은 `mark_possible`(밝은 바탕의 별)은 `next_action`의 `--mark-at` 값을 씁니다. 먼저 그 자리를 확대해
   사용자에게 별인지 확인받으세요.
+- `value.known_from`이 `resized_spot`이면 큰 출력을 줄인 그림의 별입니다. 제미나이 출력을 줄인 것이라고 사용자가 말했을 때만
+  `--trust-mark-spot`으로 지웁니다. 지운 자리는 확대해 확인하고, `mark_left_over`가 있으면 별이 남은 것입니다.
 - 줄이거나 잘라 낸 그림에서 별이 눈에 보이면 `--mark-at X,Y,크기`를 씁니다. 옅은 빛·반짝이 그림에는 쓰지 마세요.
   `mark_at_empty`면 그 자리에서 걷어 낼 별을 찾지 못했다는 뜻입니다.
 - `gemini_mark_removed`가 참고(note)면 지운 흔적이 이상하지 않다는 뜻입니다(`--trust-mark-spot`이나 파일 기록일 때만). 경고면 그 자리를 확대해 보세요.

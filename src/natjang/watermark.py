@@ -66,6 +66,15 @@ MEDIUM_MARGINS = {
     (768, 1376): 73, (1376, 768): 73,    # v1.0.46, v1.0.47
 }
 
+# Gemini's large outputs (S53 size catalog). A copy scaled down from one keeps its star in proportion.
+LARGE_OUTPUTS = ((2048, 2048), (1696, 2528), (2528, 1696), (1792, 2400), (2400, 1792), (1856, 2304), (2304, 1856),
+                 (1536, 2752), (2752, 1536), (2816, 1536), (3168, 1344))
+# the smaller outputs as they come (S53): these are not scaled-down copies
+SMALL_OUTPUTS = frozenset({(1024, 1024), (848, 1264), (1264, 848), (896, 1200), (1200, 896), (928, 1152), (1152, 928),
+                           (768, 1376), (1376, 768), (1408, 768), (1584, 672), (832, 1248), (1248, 832), (864, 1184),
+                           (1184, 864), (896, 1152), (1152, 896), (768, 1344), (1344, 768), (1536, 672), (1152, 864),
+                           (1344, 756)})
+
 
 def expected_positions(width: int, height: int) -> list[tuple[str, int, int, int]]:
     """(profile, size, x, y) where the Gemini app is reported to put the mark (S25, S53, S55)."""
@@ -438,19 +447,21 @@ def _art(rgba: np.ndarray, key: np.ndarray | None) -> np.ndarray:
 
 
 def _outline_share(rgba: np.ndarray, key: np.ndarray | None, x0: int, y0: int,
-                   reach: int) -> tuple[np.ndarray, np.ndarray]:
-    """For every place within reach of (x0, y0): the share of a 48 px star's outline on art where all
+                   reach: int, profile: str = "v2", size: int = 48) -> tuple[np.ndarray, np.ndarray]:
+    """For every place within reach of (x0, y0): the share of a star's outline on art where all
     colours step up as a white overlay would make them, less the share doing the opposite, and the
     share of the outline that is on art."""
     edge = 2
     left, top = x0 - reach - edge, y0 - reach - edge
-    window = rgba[top:y0 + 48 + reach + edge, left:x0 + 48 + reach + edge]
+    if left < 0 or top < 0 or y0 + size + reach + edge > rgba.shape[0] or x0 + size + reach + edge > rgba.shape[1]:
+        return np.full((2 * reach + 1,) * 2, -1.0), np.zeros((2 * reach + 1,) * 2)
+    window = rgba[top:y0 + size + reach + edge, left:x0 + size + reach + edge]
     art = ndimage.binary_erosion(_art(window, key))
     rgb = window[..., :3].astype(np.float32)
     slopes = [np.gradient(rgb[..., c]) for c in range(3)]
-    alpha = alpha_map("v2", 48)
+    alpha = alpha_map(profile, size)
     ay, ax = np.gradient(alpha)
-    outline = np.argwhere(np.hypot(ax, ay) > _OUTLINE)
+    outline = np.argwhere(np.hypot(ax, ay) > _OUTLINE * 48 / size)
     side = 2 * reach + 1
     seen = np.zeros((side, side), np.int32)
     balance = np.zeros((side, side), np.int32)
@@ -601,3 +612,332 @@ def unblend(rgba: np.ndarray, mark: Mark) -> np.ndarray:
     restored = (patch - alpha * 255.0) / (1.0 - alpha)
     out[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size, :3] = np.clip(np.round(restored), 0, 255)
     return out
+
+
+def resized_spots(width: int, height: int) -> list[tuple[str, int, int, int]]:
+    """(profile, side, x, y) where the star of a scaled-down large output would sit: the aspect within 2 %
+    of the output's and the two scales within 12 % of each other (S53). Empty for a size at which the star
+    is measured or listed, and for small pictures."""
+    if (width, height) in SMALL_OUTPUTS or (width, height) in MEDIUM_MARGINS or min(width, height) < limits.MARK_MIN_SIDE.value:
+        return []
+    spots: list[tuple[str, int, int, int]] = []
+    for wide, high in LARGE_OUTPUTS:
+        sx, sy = width / wide, height / high
+        if width >= wide or abs(width / height - wide / high) > 0.02 * wide / high or abs(sx - sy) > 0.12 * max(sx, sy):
+            continue
+        looks = [("v2", 48, 96), ("v1", 96, 64), ("v2", 96, 64)] + ([("v2", 48, 89)] if (wide, high) == (2752, 1536) else [])
+        for profile, size, margin in looks:
+            side = round(size * (sx + sy) / 2)
+            x, y = width - round(margin * sx) - side, height - round(margin * sy) - side
+            if side >= 20 and (profile, side, x, y) not in spots:
+                spots.append((profile, side, x, y))
+    return spots
+
+
+def _steps_by_colour(rgba: np.ndarray, mark: Mark) -> list[np.ndarray]:
+    """For each colour, the step the pixels take along the star's outline over the model's step."""
+    pad = 2
+    if not (pad <= mark.x <= rgba.shape[1] - mark.size - pad and pad <= mark.y <= rgba.shape[0] - mark.size - pad):
+        return []
+    window = rgba[mark.y - pad:mark.y + mark.size + pad, mark.x - pad:mark.x + mark.size + pad, :3].astype(np.float32)
+    alpha = np.pad(alpha_map(mark.profile, mark.size), pad)
+    ay, ax = np.gradient(alpha)
+    steep = ax * ax + ay * ay
+    outline = np.sqrt(steep) > _OUTLINE * 48 / mark.size
+    ratios = []
+    for c in range(3):
+        gy, gx = np.gradient(window[..., c])
+        headroom = 255.0 - np.clip((window[..., c] - 255.0 * alpha) / np.maximum(1.0 - alpha, 0.01), 0.0, 255.0)
+        on = outline & (headroom > _HEADROOM)
+        ratios.append((gx * ax + gy * ay)[on] / (steep[on] * headroom[on]))
+    return ratios
+
+
+def strength(rgba: np.ndarray, mark: Mark) -> float:
+    """How much of the model's step the pixels take along the star's outline: about 1 with one star there,
+    2 or more with stars on top of each other, about 0 with none and below 0 where too much was taken off.
+    The median over the outline and the colours, so that the art's own lines do not decide."""
+    ratios = _steps_by_colour(rgba, mark)
+    joined = np.concatenate(ratios) if ratios else np.zeros(0)
+    return float(np.median(joined)) if len(joined) > 20 else 0.0
+
+
+def _is_white(rgba: np.ndarray, mark: Mark) -> bool:
+    """Whether every colour that has room to step up does so by about the same share: white does, a gold or
+    blue shape of the same outline does not."""
+    medians = [float(np.median(r)) for r in _steps_by_colour(rgba, mark) if len(r) > 20]
+    return len(medians) < 2 or max(medians) - min(medians) <= limits.MARK_COLOUR_SPREAD.value * max(strength(rgba, mark), 0.1)
+
+
+def _near_a_spot(rgba: np.ndarray, mark: Mark) -> bool:
+    """Whether the size and place are those of a star of a scaled-down output. The large second star is
+    drawn smaller than its box and less exactly placed."""
+    spots = resized_spots(rgba.shape[1], rgba.shape[0])
+    if not spots:
+        return True
+    least = min(side for _, side, _, _ in spots)
+    centre = mark.x + mark.size / 2, mark.y + mark.size / 2
+
+    def fits(side: int, x: int, y: int) -> bool:
+        away = max(abs(centre[0] - x - side / 2), abs(centre[1] - y - side / 2))
+        if side > 1.3 * least:
+            return 1 - limits.MARK_SPOT_SIZE.value - 0.02 <= mark.size / side <= 1 + limits.MARK_SPOT_SIZE.value / 2 \
+                and away <= (limits.MARK_SPOT_PLACE.value + 0.05) * side
+        return abs(mark.size - side) <= limits.MARK_SPOT_SIZE.value * side and away <= limits.MARK_SPOT_PLACE.value * side
+
+    return any(fits(side, x, y) for _, side, x, y in spots)
+
+
+def _best_shape(grey: np.ndarray, profile: str, sizes, x: int, y: int, side: int, margin: int) -> Mark | None:
+    """The best match of the shape among these sizes, within margin of the place a star of that side has."""
+    height, width = grey.shape
+    best = None
+    for size in sizes:
+        x0, y0 = x + (side - size) // 2 - margin, y + (side - size) // 2 - margin
+        if x0 < 0 or y0 < 0 or x0 + size + 2 * margin > width or y0 + size + 2 * margin > height:
+            continue
+        scores = _ncc(grey[y0:y0 + size + 2 * margin, x0:x0 + size + 2 * margin], alpha_map(profile, size))
+        row, col = np.unravel_index(int(np.argmax(scores)), scores.shape)
+        if best is None or scores[row, col] > best.score:
+            best = Mark(int(x0 + col), int(y0 + row), size, profile, float(scores[row, col]), True)
+    return best
+
+
+def _resized_candidates(rgba: np.ndarray) -> list[Mark]:
+    """Places a star could be at, near the spots of a scaled-down output: where the shape matches, that
+    place refitted, and where the outline steps up as a white overlay's would, which busy art does not hide."""
+    height, width = rgba.shape[:2]
+    grey = _grey(rgba)
+    found: list[Mark] = []
+    for profile, side, x, y in resized_spots(width, height):
+        best = _best_shape(grey, profile, (side - 1, side, side + 1), x, y, side, 3)
+        if best is not None and best.score >= limits.MARK_SNAP.value:
+            found += [best, fit(rgba, best)]
+        if profile == "v1":  # the second, large star is drawn smaller than its box and less exactly placed (S73)
+            big = _best_shape(grey, profile, range(round(side * 0.82), side + 4), x + 2, y + 2, side,
+                              int(side * 0.24) + 2)
+            if big is not None and big.score >= limits.MARK_SNAP.value:
+                found.append(big)
+            continue
+        for size in (side - 1, side, side + 1):
+            x0, y0 = x + (side - size) // 2, y + (side - size) // 2
+            if x0 < 6 or y0 < 6 or x0 + size + 6 > width or y0 + size + 6 > height:
+                continue
+            share, cover = _outline_share(rgba, None, x0, y0, 4, profile, size)
+            share = np.where(cover >= limits.MARK_MOVED_COVER.value, share, -1.0)
+            row, col = np.unravel_index(int(np.argmax(share)), share.shape)
+            if share[row, col] >= limits.MARK_MOVED_SHARE.value:
+                at = Mark(int(x0 + col - 4), int(y0 + row - 4), size, profile, 0.0, True)
+                score = float(_ncc(grey[at.y:at.y + size, at.x:at.x + size], alpha_map(profile, size))[0, 0])
+                if score >= limits.MARK_RESIZED_SHAPE.value:  # an outline with no star shape in it is art
+                    found.append(Mark(at.x, at.y, size, profile, score, True))
+    return found
+
+
+def _fitting(rgba: np.ndarray, candidates: list[Mark]) -> list[Mark]:
+    """The candidates where a star shows: the outline steps up by a believable strength. A large one over
+    busy art can read weak; there the shape and the share of its outline that steps up like a star speak."""
+    low, high = limits.MARK_STRENGTH_MIN.value, limits.MARK_STRENGTH_MAX.value
+    small = min((m.size for m in candidates), default=0)
+
+    def shows(m: Mark) -> bool:
+        if not (_near_a_spot(rgba, m) and _is_white(rgba, m)):
+            return False
+        if low <= strength(rgba, m) <= high:
+            return True
+        if not (m.score >= limits.MARK_SNAP.value and (m.size > 1.5 * small or m.profile == "v1")):
+            return False
+        if not (1 <= m.x <= rgba.shape[1] - m.size - 1 and 1 <= m.y <= rgba.shape[0] - m.size - 1):
+            return False
+        share, cover = _outline_share(rgba, None, m.x, m.y, 1, m.profile, m.size)
+        share = share[cover >= limits.MARK_MOVED_COVER.value]
+        return bool(share.size) and float(share.max()) >= limits.MARK_MOVED_SHARE.value
+
+    return [m for m in candidates if shows(m)]
+
+
+def detect_resized(rgba: np.ndarray) -> Mark | None:
+    """The clearest star of a scaled-down output, if one shows."""
+    return max(_fitting(rgba, _resized_candidates(rgba)), key=lambda m: m.score, default=None)
+
+
+def _scaled_alpha(mark: Mark, gain: float, times: int) -> np.ndarray:
+    return 1.0 - (1.0 - np.minimum(alpha_map(mark.profile, mark.size) * gain, 0.99)) ** times
+
+
+def _unblend_scaled(rgba: np.ndarray, mark: Mark, gain: float, times: int) -> np.ndarray:
+    """unblend with the star's strength read from the pixels: a resized star is not the captured one."""
+    out = rgba.copy()
+    alpha = np.minimum(_scaled_alpha(mark, gain, times), 0.99)[..., None]
+    box = np.s_[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size]
+    restored = (out[box][..., :3].astype(np.float32) - alpha * 255.0) / (1.0 - alpha)
+    out[box][..., :3] = np.clip(np.round(restored), 0, 255)
+    return out
+
+
+def _even_rim(rgba: np.ndarray, mark: Mark) -> np.ndarray:
+    """Even out the line a resized removal leaves along the outline, only where the ground around is flat."""
+    pad = 4
+    left, top = max(mark.x - pad, 0), max(mark.y - pad, 0)
+    window = rgba[top:mark.y + mark.size + pad, left:mark.x + mark.size + pad, :3].astype(np.float32)
+    alpha = np.zeros(window.shape[:2], np.float32)
+    inside = alpha[mark.y - top:mark.y - top + mark.size, mark.x - left:mark.x - left + mark.size]
+    inside[:] = alpha_map(mark.profile, mark.size)[:inside.shape[0], :inside.shape[1]]
+    ty, tx = np.gradient(alpha)
+    ring = ndimage.binary_dilation(np.hypot(tx, ty) > 0.02)
+    out = rgba.copy()
+    for j, i in np.argwhere(ring):
+        rows, columns = slice(max(j - 4, 0), j + 5), slice(max(i - 4, 0), i + 5)
+        near = window[rows, columns][~ring[rows, columns]]
+        if len(near) < 6:
+            continue
+        middle = np.median(near, axis=0)
+        flat = (np.percentile(near, 95, axis=0) - np.percentile(near, 5, axis=0)).max() <= limits.MARK_RING_FLAT.value
+        if flat and np.abs(window[j, i] - middle).max() <= limits.MARK_SCALED_RING_STEP.value:  # details stay
+            out[top + j, left + i, :3] = np.round(middle)
+    return out
+
+
+def _fit_removal(crop: np.ndarray, start: Mark, band: np.ndarray, large: bool) -> tuple[float, Mark, float, int]:
+    """Move and resize from start while taking the star off there leaves fewer edges. Returns the edges
+    left, the place, the strength factor and how many stars lie on top of each other."""
+    height, width = crop.shape[:2]
+
+    def cost(at: tuple[int, int, int]) -> tuple[float, float, int]:
+        x, y, size = at
+        if x < 2 or y < 2 or x + size > width - 2 or y + size > height - 2:
+            return float("inf"), 1.0, 1
+        mark = Mark(x, y, size, start.profile, 0.0, True)
+        read = strength(crop, mark)
+        if read < 0.3 and not large:
+            return float("inf"), 1.0, 1
+        times = int(min(max(round(read), 1), 3)) if read >= 1.6 else 1
+        best = (float("inf"), 1.0, 1)
+        for gain in (float(np.clip(read / times, 0.6, 1.5)), 0.9, 1.0):
+            for count in {times, times + 1 if read >= 2 else times}:
+                dy, dx = np.gradient(_grey(_unblend_scaled(crop, mark, gain, count)))
+                left = float(np.minimum(np.hypot(dx, dy), 30.0)[band].mean())  # capped: art lines stay
+                if left < best[0]:
+                    best = (left, gain, count)
+        return best
+
+    best = (start.x, start.y, start.size)
+    value, seen = cost(best), {best}
+    for _ in range(16):
+        moves = [(best[0] + dx - ds // 2, best[1] + dy - ds // 2, best[2] + ds)
+                 for ds in (-2, -1, 0, 1, 2) for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
+        moves = [at for at in moves if at not in seen and at[2] >= 20]
+        if not moves:
+            break
+        seen.update(moves)
+        found, at = min((cost(at), at) for at in moves)
+        if found[0] >= value[0] - 1e-3:
+            break
+        value, best = found, at
+    return value[0], Mark(*best, start.profile, start.score, True), value[1], value[2]
+
+
+def _undersized(rgba: np.ndarray, mark: Mark) -> bool:
+    """A large star drawn well under its box: seen only as the companion of a small one (S73)."""
+    spots = resized_spots(rgba.shape[1], rgba.shape[0])
+    least = min((side for _, side, _, _ in spots), default=0)
+    boxes = [side for _, side, _, _ in spots if side > 1.3 * least]
+    return bool(boxes) and mark.size > 1.3 * least and mark.size < 0.9 * min(boxes)
+
+
+def _lift_resized(rgba: np.ndarray, trust: bool, companion: bool = False) -> tuple[np.ndarray, Mark, int] | None:
+    """Take off the one star of a scaled-down output whose removal cleans up most: (pixels, place, count).
+    None where no removal is believable."""
+    candidates = _resized_candidates(rgba)
+    fitting = _fitting(rgba, candidates)
+    if not fitting:
+        return None
+    small = min(m.size for m in candidates)
+    plans = []
+    for large in (False, True):
+        group = [m for m in fitting if (m.size > 1.5 * small) == large]
+        if not group:
+            continue
+        lead = max(group, key=lambda m: m.score)
+        pad = 10
+        left = max(min(m.x for m in group) - pad, 0)
+        top = max(min(m.y for m in group) - pad, 0)
+        crop = rgba[top:max(m.y + m.size for m in group) + pad, left:max(m.x + m.size for m in group) + pad]
+        band = np.zeros(crop.shape[:2], bool)
+        shape = ndimage.binary_dilation(alpha_map(lead.profile, lead.size) > 0.02)
+        band[lead.y - top:lead.y - top + lead.size, lead.x - left:lead.x - left + lead.size] |= shape
+        band = ndimage.binary_dilation(band, iterations=3)
+        dy, dx = np.gradient(_grey(crop))
+        before = float(np.minimum(np.hypot(dx, dy), 30.0)[band].mean())
+        for profile in ("v2", "v1"):
+            start = Mark(lead.x - left, lead.y - top, lead.size, profile, lead.score, True)
+            edges, mark, gain, count = _fit_removal(crop, start, band, large and lead.score >= limits.MARK_SNAP.value)
+            if np.isfinite(edges):
+                placed = Mark(mark.x + left, mark.y + top, mark.size, mark.profile, mark.score, True)
+                plans.append((edges / max(before, 1e-6), placed, gain, count))
+    for ratio, mark, gain, count in sorted(plans, key=lambda plan: plan[0]):
+        box = np.s_[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size]
+        alpha = _scaled_alpha(mark, gain, count)
+        # the core only: resizing blurs the outline, where the captured shape says more than the pixels hold
+        inside = ndimage.binary_erosion(alpha > limits.MARK_FLOOR_ALPHA.value, iterations=3)
+        too_low = rgba[box][..., :3].min(axis=2)[inside] < alpha[inside] * 255.0 - limits.MARK_FLOOR_SLACK.value
+        if ratio > 1.0 or float(too_low.mean()) > limits.MARK_SCALED_FLOOR_SHARE.value:
+            continue
+        if not (_near_a_spot(rgba, mark) and _is_white(rgba, mark)):
+            continue
+        if _undersized(rgba, mark) and not (companion or any(m.size <= 1.3 * small for m in fitting)):
+            continue
+        if not trust and not (count == 1 and _plain(rgba, mark)):
+            continue
+        out = _even_rim(_unblend_scaled(rgba, mark, gain, count), mark)
+        if limits.MARK_MOVED_DUG.value <= strength(out, mark) <= limits.MARK_RESIZED_LEFT.value:
+            return out, mark, count
+    return None
+
+
+def _plain(rgba: np.ndarray, mark: Mark) -> bool:
+    """Whether one star at its own strength sits there, its shape matching closely: the only case taken off
+    on a --remove-mark alone, which says nothing of where the picture came from."""
+    score = float(_ncc(_grey(rgba)[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size],
+                       alpha_map(mark.profile, mark.size))[0, 0])
+    spots = resized_spots(rgba.shape[1], rgba.shape[0])
+    large = bool(spots) and mark.size > 1.3 * min(side for _, side, _, _ in spots)
+    # how opaque the shape is at its most: a Gemini star's small one is about a third, its large one a half
+    peak = strength(rgba, mark) * float(alpha_map(mark.profile, mark.size).max())
+    low, high = (limits.MARK_LARGE_PEAK_MIN, limits.MARK_LARGE_PEAK_MAX) if large \
+        else (limits.MARK_PLAIN_PEAK_MIN, limits.MARK_PLAIN_PEAK_MAX)
+    return score >= limits.MARK_PLAIN_SHAPE.value and low.value <= peak <= high.value
+
+
+def large_left(rgba: np.ndarray) -> Mark | None:
+    """The large second star still showing after a removal: busy art can hide it from the usual checks,
+    while its outline still steps up like a white overlay's."""
+    height, width = rgba.shape[:2]
+    grey = _grey(rgba)
+    for profile, side, x, y in resized_spots(width, height):
+        if profile != "v1":
+            continue
+        found = _best_shape(grey, profile, range(round(side * 0.82), side + 4), x + 2, y + 2, side,
+                            int(side * 0.24) + 2)
+        if found is None:
+            continue
+        share, cover = _outline_share(rgba, None, found.x, found.y, 2, profile, found.size)
+        share = share[cover >= limits.MARK_MOVED_COVER.value]
+        if share.size and float(share.max()) >= limits.MARK_LARGE_LEFT.value:
+            return found
+    return None
+
+
+def remove_resized(rgba: np.ndarray, trust: bool = False) -> tuple[np.ndarray, list[tuple[Mark, int]]]:
+    """Take off the stars of a scaled-down output one place at a time. With the user's word that it is a
+    Gemini output (trust), stacked stars, second stars and stars on busy art are included."""
+    out, taken = rgba, []
+    while sum(count for _, count in taken) < int(limits.MARK_PASSES.value):
+        spots = resized_spots(rgba.shape[1], rgba.shape[0])
+        least = min((side for _, side, _, _ in spots), default=0)
+        lifted = _lift_resized(out, trust, any(m.size <= 1.3 * least for m, _ in taken))
+        if lifted is None or sum(count for _, count in taken) + lifted[2] > int(limits.MARK_PASSES.value):
+            break
+        out = lifted[0]
+        taken.append(lifted[1:])
+    return out, taken

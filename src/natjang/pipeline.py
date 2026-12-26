@@ -256,6 +256,11 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
     # a file's own record and the user's own place say where the star is: no search then
     moved = None if noted is not None or at is not None else watermark.find_moved(rgba, key)
     if moved is None:
+        scaled = None if noted is not None or at is not None else watermark.detect_resized(rgba)
+        if scaled is not None:
+            listed = watermark.find(rgba)  # a clear star on a listed spot goes the usual way
+            if listed is None or listed.score < limits.MARK_SNAP.value or _same_star(listed.box, scaled.box):
+                return _resized_mark(rgba, background, scaled, remove or trust, trust, source_format, keying)
         return _listed_mark(rgba, background, remove, source_format, keying, noted, trust, at, untouched_format)
     margin = watermark.MEASURED_SPOTS[rgba.shape[1], rgba.shape[0]]
     by = [moved.x - (rgba.shape[1] - margin - 48), moved.y - (rgba.shape[0] - margin - 48)]
@@ -315,6 +320,53 @@ def _moved_mark(rgba: np.ndarray, background: chroma.Background, mark: watermark
         findings.append(finding("mark_restore_approximate", "JPEG 원본이라 별 마크 복원이 정확하지 않습니다.",
                                 next_action="가능하면 PNG 원본을 쓰세요."))
     return cut, info, None if remove else mask, findings, restored
+
+
+def _resized_mark(rgba: np.ndarray, background: chroma.Background, mark: watermark.Mark, remove: bool,
+                  trust: bool, source_format: str, keying: chroma.Keying | None):
+    """Report, or take off, the star of a scaled-down output. Same returns as _listed_mark."""
+    restored, lifted = watermark.remove_resized(rgba, trust) if remove else (rgba, [])
+    taken = [place for place, _ in lifted]
+    stars = taken or [mark]
+    mask = np.zeros(rgba.shape[:2], bool)
+    for one in stars:
+        mask |= watermark.footprint(one, rgba.shape[:2])
+    cut = chroma.cut(restored, background, keying)
+    art = segment.art_mask(cut.rgba)
+    grown = ndimage.binary_dilation(mask, structure=chroma.EIGHT, iterations=2)
+    labels, _ = ndimage.label(art, structure=chroma.EIGHT)
+    reaching = np.unique(labels[art & ~grown])
+    overlap = int((np.isin(labels, reaching[reaching > 0]) & mask).sum())
+    info = {"box": stars[0].box, "score": round(stars[0].score, 3), "profile": stars[0].profile,
+            "at_expected_position": True, "overlaps_art_px": overlap, "removed": bool(taken),
+            "known_from": "resized_spot", "too_dark_share": None}
+    if taken:
+        info["passes"], info["checked"] = sum(count for _, count in lifted), False
+        if len({tuple(m.box) for m in taken}) > 1:
+            info["also_removed"] = [m.box for m in taken[1:]]
+    # what still shows after the removals: said, so that nothing is taken for clean that is not
+    left = (watermark.detect_resized(restored) or watermark.large_left(restored)) if taken else None
+    findings = [finding(
+        "gemini_mark_removed" if taken else "gemini_mark",
+        f"줄인 그림의 별 자리에서 별 {info['passes']}개를 지웠습니다. 옅은 테두리가 남을 수 있으니 확대해 보세요." if taken
+        else "줄인 그림의 별 자리에 별 마크가 보입니다. 그대로 두었습니다." if not remove
+        else "줄인 그림의 별 자리에 별 모양이 보이지만 걷어도 깨끗해지지 않아 지우지 않았습니다." if trust
+        else "줄인 그림의 별 자리에 별 모양이 있지만 또렷한 별 하나로 확인되지 않아 지우지 않았습니다.",
+        value=info, limit=limits.MARK_SNAP,
+        next_action="strip.png에서 그 자리를 확인하세요. 원본이 있으면 원본에 쓰는 것이 깨끗합니다." if taken
+        else "process --remove-mark 로 지웁니다. 원본이 있으면 원본에 쓰는 것이 깨끗합니다." if not remove
+        else "제미나이 출력(을 줄인 것)이 맞으면 process --trust-mark-spot 으로 지웁니다." if not trust
+        else f"그 자리를 확인하고 별이 맞으면 process --mark-at {_box_text(mark.box)} 를 시도하세요.")]
+    if taken and overlap:
+        findings.append(finding("mark_overlaps_art", "별 마크가 그림과 겹칩니다. 눈으로 확인해야 합니다.", value=overlap,
+                                next_action="strip.png에서 겹친 자리를 확인하세요."))
+    if left is not None:
+        findings.append(finding("mark_left_over", "지운 자리에 별 모양이 남았을 수 있습니다.", value={"box": left.box},
+                                limit=limits.MARK_STRENGTH_MIN, next_action="strip.png에서 그 자리를 확인하세요."))
+    if taken and source_format == "JPEG":
+        findings.append(finding("mark_restore_approximate", "JPEG 원본이라 별 마크 복원이 정확하지 않습니다.",
+                                next_action="가능하면 PNG 원본을 쓰세요."))
+    return cut, info, None if taken else mask, findings, restored
 
 
 def _listed_mark(rgba: np.ndarray, background: chroma.Background, remove: bool, source_format: str,

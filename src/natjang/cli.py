@@ -153,7 +153,7 @@ def build_parser() -> Parser:
     mark.add_argument("--remove-watermark", dest="remove_mark", type=_mark_choice, default=False,
                       metavar="auto|gemini|off", help="auto와 gemini는 --remove-mark 와 같음")
     process.add_argument("--trust-mark-spot", action="store_true",
-                         help="제미나이 출력(칸을 옮겨 맞춘 시트 포함)이면: --remove-mark 를 켜고, 별 자리를 잰 크기에서는 점수가 낮아도, 칸과 함께 옮겨졌어도 별을 지움")
+                         help="제미나이 출력(칸을 옮겨 맞추거나 줄인 것 포함)이면: --remove-mark 를 켜고, 점수가 낮아도, 옮겨지거나 줄었거나 겹쳐도 별을 지움")
     process.add_argument("--mark-at", type=_mark_at, metavar="X,Y,크기",
                          help="줄이거나 잘라 낸 그림처럼 별 자리를 알 수 없을 때: --remove-mark 를 켜고, 알려 준 자리의 별을 지움")
     process.add_argument("--keyed-png", action="store_true", help="배경만 지운 원본 크기 PNG도 저장")
