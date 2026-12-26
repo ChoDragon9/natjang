@@ -29,7 +29,7 @@ class Options:
     preset: str = "char"
     cell: int | None = None
     padding: int = int(limits.DEFAULT_PADDING.value)
-    anchor_x: str = "head"
+    anchor_x: str | None = None  # head, unless said
     match_height: int | None = None
     directions: list[str] | None = None
     fps: float = limits.DEFAULT_FPS.value
@@ -802,6 +802,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         raise NatjangError("bad_padding", f"--padding {options.padding}px가 출력 칸 {out_cell[0]}x{out_cell[1]}에 비해 큽니다.",
                            "--padding 을 줄이거나 --cell 을 키우세요.")
 
+    anchor_x = options.anchor_x or "head"
     measured = []
     for frame in frames:
         ignore = None
@@ -810,12 +811,18 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
             y0 = segment.edges(height, rows)[frame.row] + frame.y
             h, w = frame.mask.shape
             ignore = mark_mask[y0:y0 + h, x0:x0 + w]
-        measured.append(anchor.measure(frame, options.anchor_x, cell[0], ignore))
+        measured.append(anchor.measure(frame, anchor_x, cell[0], ignore))
     if options.match_height is not None:
-        measured = anchor.match_height(measured, options.match_height, options.anchor_x, cell[0])
+        measured = anchor.match_height(measured, options.match_height, anchor_x, cell[0])
 
     align = anchor.alignment(options.motion, options.baseline_align)
     item["baseline_align"] = align
+    # only "bottom" places each frame by its own anchor; a row shares the cell's middle, and center the box's
+    if options.anchor_x and (align == "center" or align == "row" and options.anchor_x != "cell"):
+        findings.append(finding(
+            "anchor_x_ignored",
+            f"--anchor-x {options.anchor_x} 는 {align} 정렬에서 쓰지 않습니다(--motion {options.motion}).",
+            next_action="프레임마다 그 기준으로 맞추려면 --baseline-align bottom 을 함께 주고, 아니면 --anchor-x 를 빼세요."))
     placement = anchor.place(measured, cell, out_cell, options.motion, padding, align)
     item["scale"] = round(placement.scale, 6)
     item["out_cell"] = list(out_cell)

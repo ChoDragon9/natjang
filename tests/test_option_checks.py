@@ -1,5 +1,7 @@
 """Options that used to do nothing, or the wrong thing, without saying so."""
 
+import pytest
+
 import synth
 
 
@@ -31,3 +33,22 @@ def test_kept_backdrop_is_a_note_only(run):
 
 def test_transparent_input_with_key_transparent_says_nothing(run):
     assert not {"key_mismatch", "key_kept"} & run(sheet(None), "--grid", "4x4", "--key", "transparent").codes
+
+
+def test_anchor_x_that_is_not_used_is_said(run):
+    for extra in (["--motion", "other", "--anchor-x", "head"], ["--motion", "attack", "--anchor-x", "feet"],
+                  ["--baseline-align", "center", "--anchor-x", "cell"]):
+        result = run(sheet(), "--grid", "4x4", *extra)
+        assert "anchor_x_ignored" in result.codes and result.code == 3, extra
+
+
+def test_anchor_x_that_is_used_or_not_given_is_quiet(run):
+    for extra in ([], ["--anchor-x", "feet"], ["--motion", "other"], ["--motion", "other", "--anchor-x", "cell"],
+                  ["--motion", "other", "--baseline-align", "bottom", "--anchor-x", "head"]):
+        assert "anchor_x_ignored" not in run(sheet(), "--grid", "4x4", *extra).codes, extra
+
+
+def test_parts_still_refuse_anchor_x(run):
+    with pytest.raises(SystemExit) as stopped:
+        run(sheet(), "--parts", "--anchor-x", "head")
+    assert stopped.value.code == 2

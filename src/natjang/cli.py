@@ -120,7 +120,7 @@ def build_parser() -> Parser:
     shared.add_argument("--preset", choices=tuple(pack.PRESETS), default="char")
     shared.add_argument("--cell", type=_ranged(int, 128, 384), help="프리셋 범위 안의 칸 크기")
     shared.add_argument("--padding", type=_ranged(int, 1, 32), default=int(limits.DEFAULT_PADDING.value))
-    shared.add_argument("--anchor-x", choices=("head", "feet", "cell"), default="head")
+    shared.add_argument("--anchor-x", choices=("head", "feet", "cell"))
     shared.add_argument("--match-height", type=_ranged(int, 0, 63), metavar="COL",
                         help="그 열의 프레임 높이를 같은 행 첫 프레임에 맞춤")
     shared.add_argument("--directions", type=lambda t: [v.strip() for v in t.split(",") if v.strip()],
@@ -199,7 +199,7 @@ def _options(args) -> pipeline.Options:
 
 
 # options with a default: refused only when changed
-_UNUSED = {"parts": {"motion": "walk", "cadence": "contact", "preset": "char", "anchor_x": "head",
+_UNUSED = {"parts": {"motion": "walk", "cadence": "contact", "preset": "char", "anchor_x": None,
                      "padding": int(limits.DEFAULT_PADDING.value), "fps": float(limits.DEFAULT_FPS.value), "q": 85},
            "keyed_png_only": {"q": 85}}
 
