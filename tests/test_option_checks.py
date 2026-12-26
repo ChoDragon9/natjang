@@ -196,3 +196,21 @@ def test_a_faint_stray_pixel_on_the_edge_is_only_noted(run):
 
 def test_a_solid_pixel_on_the_edge_still_warns(run):
     assert _edge(run, _with_pixel_on_the_edge(200)) == ["warn"]
+
+
+def _feet(run, align):
+    """Output px of each row's lowest solid pixel: the second row is drawn 30px higher (mid-jump)."""
+    jump = synth.sheet([[synth.character(1)], [synth.character(1, dy=-30)]])
+    result = run(jump, "--grid", "1x2", "--motion", "other", "--baseline-align", align, "--keyed-png", "--lossless")
+    assert result.item["baseline_align"] == align
+    with Image.open(next(result.out.glob("sheet.webp"))) as opened:
+        page = np.asarray(opened.convert("RGBA"))
+    half = page.shape[0] // 2
+    return [int(np.nonzero((page[top:top + half, :, 3] >= 128).any(axis=1))[0].max()) for top in (0, half)]
+
+
+def test_sheet_alignment_keeps_a_jump_that_spans_rows(run):
+    ground, air = _feet(run, "row")
+    assert abs(ground - air) <= 1
+    ground, air = _feet(run, "sheet")
+    assert ground - air > 15

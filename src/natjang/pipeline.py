@@ -829,7 +829,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     align = anchor.alignment(options.motion, options.baseline_align)
     item["baseline_align"] = align
     # only "bottom" places each frame by its own anchor; a row shares the cell's middle, and center the box's
-    if options.anchor_x and (align == "center" or align == "row" and options.anchor_x != "cell"):
+    if options.anchor_x and (align == "center" or align in ("row", "sheet") and options.anchor_x != "cell"):
         findings.append(finding(
             "anchor_x_ignored",
             f"--anchor-x {options.anchor_x} 는 {align} 정렬에서 쓰지 않습니다(--motion {options.motion}).",
@@ -869,9 +869,9 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
                 report["warn"] = True
                 row_findings.append(finding(
                     "baseline_jitter", f"{name}행: 원본에서 발 접지선이 흔들립니다. "
-                    + ("정렬해 맞췄습니다." if align == "bottom" else "--baseline-align row 라서 그대로 두었습니다."),
+                    + ("정렬해 맞췄습니다." if align == "bottom" else f"--baseline-align {align} 라서 그대로 두었습니다."),
                     value=round(jitter, 2), limit=limits.BASELINE_GAME_PX,
-                    next_action="의도한 점프라면 --motion other 를 쓰세요."))
+                    next_action="의도한 점프라면 --motion other 를 쓰세요. 점프가 행을 넘어 이어지면 --baseline-align sheet 를 더하세요."))
         rows_report[name] = report
         findings += row_findings
     item["rows"] = rows_report

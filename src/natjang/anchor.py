@@ -11,12 +11,12 @@ from . import limits
 from .segment import Frame
 
 ALIGNED_MOTIONS = ("walk", "idle")
-ALIGNMENTS = ("bottom", "row", "center")
+ALIGNMENTS = ("bottom", "row", "center", "sheet")
 
 
 def alignment(motion: str, chosen: str | None = None) -> str:
     """bottom: every frame on its own ground line. row: a row shares one anchor, so lunges and jumps
-    stay. center: the middle of every frame's bounding box on one point (effects without feet)."""
+    stay. sheet: one anchor for the whole sheet, so a jump that runs across rows stays whole. center: the middle of every frame's bounding box on one point (effects without feet)."""
     return chosen or ("bottom" if motion in ALIGNED_MOTIONS else "row")
 
 
@@ -97,6 +97,8 @@ def fit_scale(items: list[Anchored], cell: tuple[int, int], out_cell: tuple[int,
     for item in items:
         level = item.centre[1] if align == "center" else item.by
         row_ground[item.frame.row] = max(level, row_ground.get(item.frame.row, level))
+    if align == "sheet" and row_ground:  # every row stands on the lowest ground of the sheet
+        row_ground = dict.fromkeys(row_ground, max(row_ground.values()))
     anchors = {}
     for item in items:
         if align == "center":

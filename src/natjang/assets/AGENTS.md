@@ -52,7 +52,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 
 ## 프레임, 아틀라스
 
-- `--baseline-align bottom|row|center`: 생략하면 `--motion`을 따릅니다. `center`는 발 없는 이펙트용이며 이때 ax/by는 그림 중심입니다.
+- `--baseline-align bottom|row|center|sheet`: 생략하면 `--motion`을 따릅니다. `sheet`는 시트 전체가 한 기준선이라 행을 넘어 이어지는 점프가 끊기지 않습니다(`--motion other --baseline-align sheet`). `center`는 발 없는 이펙트용이며 이때 ax/by는 그림 중심입니다.
 - `--min-cc-px N`은 작은 조각을 지웁니다(기본 끔). 반짝이 같은 이펙트도 지워지니 사용자가 원할 때만 쓰세요.
 - 배경 지운 PNG만 필요하면 `--keyed-png-only`를 쓰세요(검사는 그대로, 다른 파일 없음). `--force`여도 이전 시트는 그대로 둡니다. 이전 `_keyed.png`를 다시 쓰지 못하면 `stale_output`이 붙으니 그 파일을 쓰지 마세요.
 - `--keyed-png`는 원본 크기, `--frames-png`는 출력 칸 크기로 줄인 뒤 자른 PNG입니다.
