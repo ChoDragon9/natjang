@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>natjang player</title>
+<style>
+  body { font: 14px system-ui, sans-serif; margin: 16px; background: #222; color: #eee; }
+  canvas { display: block; margin-top: 12px; max-width: 100%; background: #555; }
+  label { margin-right: 12px; }
+</style>
+<label>시트 <select id="sheet"></select></label>
+<label>방향 <select id="direction"></select></label>
+<label>배율 <input id="scale" type="number" value="1" min="0.25" max="8" step="0.25" style="width: 5em"></label>
+<label><input id="pause" type="checkbox"> 멈춤</label>
+<label><input id="bounce" type="checkbox"> 원본 높낮이</label>
+<label><input id="pixel" type="checkbox"> 픽셀 또렷하게</label>
+<div id="error" role="alert"></div>
+<canvas id="stage" width="640" height="480"></canvas>
+<script type="module">
+  import { load, Player, run } from "./natjang-player.js";
+
+  const $ = (id) => document.getElementById(id);
+  const stage = $("stage");
+  const context = stage.getContext("2d");
+  const options = (select, values) => select.replaceChildren(...values.map((v) => new Option(v, v)));
+
+  addEventListener("error", (event) => { $("error").textContent = event.message; });
+  try {
+    // demo.html?manifest=../out/manifest.json
+    const sheets = await load(new URLSearchParams(location.search).get("manifest") ?? "manifest.json");
+    let player;
+    const choose = () => {
+      const { sheet, image } = sheets.get($("sheet").value);
+      player = new Player(sheet, image);
+      options($("direction"), sheet.directions);
+    };
+    options($("sheet"), [...sheets.keys()]);
+    $("sheet").onchange = choose;
+    $("direction").onchange = () => player.setDirection($("direction").value);
+    choose();
+    run((ms) => {
+      player.paused = $("pause").checked;
+      player.update(ms);
+      context.clearRect(0, 0, stage.width, stage.height);
+      context.fillStyle = "#888";
+      context.fillRect(0, stage.height * 0.8, stage.width, 1);  // the anchor stays on this line (the feet, for walk and idle)
+      player.draw(context, stage.width / 2, stage.height * 0.8, {
+        scale: Number($("scale").value) || 1, bounce: $("bounce").checked, smooth: !$("pixel").checked,
+      });
+    });
+  } catch (error) {
+    $("error").textContent = error.message;
+  }
+</script>
+</html>

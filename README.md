@@ -43,6 +43,9 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/preview.pn
 natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
 ```
 
+브라우저 재생: `web/natjang-player.js`(의존성 없음)가 `manifest.json`을 읽어 canvas에서 재생합니다. 사용법과 기준은
+[docs/player.md](docs/player.md)에 있습니다. 실제 브라우저에서는 아직 열어 보지 않았습니다.
+
 | 종료 코드 | 뜻 |
 |---|---|
 | 0 | pass |
