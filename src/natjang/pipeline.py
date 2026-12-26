@@ -421,13 +421,19 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
                 next_action="strip.png에서 반짝이나 파편 같은 이펙트가 지워지지 않았는지 확인하세요."))
 
     checked = frames
-    if options.erode_edge is not None:  # the output is cut from the eroded picture
-        frames, after = segment.split(keyed, cols, rows, expected=options.frames, ignore=mark_mask)
-        said = {(f["code"], f["message"]) for f in split_findings}
-        findings += [f for f in after if f["code"] in ("empty_cell", "faint_frame_dropped")
-                     and (f["code"], f["message"]) not in said]
-        if options.min_cc_px is not None:
-            frames = [segment.drop_specks(frame, options.min_cc_px)[0] for frame in frames]
+    if options.erode_edge is not None:  # the output is cut from the eroded picture, frame by frame
+        frames, gone_cells = [], []
+        for frame in checked:
+            xs, ys = segment.edges(width, cols), segment.edges(height, rows)
+            thinner = segment.recut(frame, keyed, xs[frame.col] + frame.x, ys[frame.row] + frame.y)
+            if thinner is not None and options.min_cc_px is not None:
+                thinner = segment.drop_specks(thinner, options.min_cc_px)[0]
+            if thinner is None or thinner.mask.sum() < limits.TINY_CELL_PIXELS.value <= frame.mask.sum():
+                gone_cells.append(f"r{frame.row}c{frame.col}")
+            if thinner is not None:
+                frames.append(thinner)
+        findings += [finding("empty_cell", f"깎고 나니 빈 칸: {name}", limit=limits.TINY_CELL_PIXELS,
+                             next_action="--erode-edge 를 빼거나 줄여 보세요.") for name in gone_cells]
 
     crowded, xs, ys = {}, segment.edges(width, cols), segment.edges(height, rows)
     for f in checked:
@@ -507,7 +513,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
                                 next_action="--padding 과 프리셋을 확인하세요."))
     item["centroid_drift_px"] = placement.drift
     if not options.keyed_only:
-        _add_out_boxes(item, placement, frames, segment.edges(width, cols), segment.edges(height, rows))
+        _add_out_boxes(item, placement, checked, segment.edges(width, cols), segment.edges(height, rows))
     views = {key: qa.game_view(value) for key, value in placement.cells.items()}
 
     rows_report = {}

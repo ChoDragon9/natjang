@@ -319,3 +319,27 @@ def test_pack_reads_the_strip_name_of_a_keyed_png(tmp_path, capsys):
     Image.fromarray(pixels).save(tmp_path / "in" / "hero_anim_3f_keyed.png")
     main(["pack", str(tmp_path / "in"), "--out", str(tmp_path / "a.webp"), "--json"])
     assert json.loads(capsys.readouterr().out)["metrics"]["sprites"] == 3
+
+
+def test_erode_keeps_a_piece_with_its_own_frame(run):
+    image = Image.new("RGB", (512, 256), synth.MAGENTA)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([40, 60, 180, 200], fill=WOOD)
+    draw.rectangle([180, 120, 250, 122], fill=WOOD)   # a thin arm
+    draw.rectangle([250, 100, 300, 125], fill=(60, 90, 180))  # holding something over the grid line
+    draw.rectangle([330, 60, 470, 200], fill=WOOD)
+    result = run(image, "--grid", "2x1", "--frames-png", "--erode-edge", "2")
+    frames = json.loads((result.out / "sheet.frames.json").read_text())["frames"]
+    second = np.array(Image.open(result.out / "sheet_frames" / frames[1]["file"].split("/")[-1]).convert("RGBA"))
+    blue = (second[..., 2] > 140) & (second[..., 0] < 100) & (second[..., 3] > 128)
+    assert not blue.any()
+
+
+def test_hole_places_survive_erode(run):
+    image = Image.new("RGB", (512, 256), synth.MAGENTA)
+    draw = ImageDraw.Draw(image)
+    for left in (60, 316):
+        draw.rectangle([left, 60, left + 130, 200], fill=WOOD)
+        draw.rectangle([left + 40, 100, left + 79, 139], fill=synth.MAGENTA)
+    result = run(image, "--grid", "2x1", "--erode-edge", "4")
+    assert [len(spot["out"]) for spot in result.item["holes_removed"]["boxes"]] == [1, 1]

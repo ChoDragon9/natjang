@@ -163,6 +163,21 @@ def split(rgba: np.ndarray, cols: int, rows: int, *, expected: int | None = None
     return frames, findings
 
 
+def recut(frame: Frame, rgba: np.ndarray, left: int, top: int) -> Frame | None:
+    """The same frame taken from a changed picture: it keeps the pixels it owned, so a piece that lost
+    its link does not move to the next cell. None if nothing of it is left."""
+    height, width = frame.mask.shape
+    part = rgba[top:top + height, left:left + width]
+    mask = frame.mask & art_mask(part)
+    if not mask.any():
+        return None
+    pixels = (frame.rgba[..., 3] > 0) & (part[..., 3] > 0)
+    ys, xs = np.nonzero(pixels)
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    crop = np.where(pixels[y0:y1, x0:x1, None], part[y0:y1, x0:x1], 0).astype(np.uint8)
+    return Frame(frame.row, frame.col, crop, int(frame.x + x0), int(frame.y + y0), mask[y0:y1, x0:x1].copy())
+
+
 def drop_specks(frame: Frame, smallest: int) -> tuple[Frame, int, int]:
     """Without the connected pieces below ``smallest`` px; the largest piece always stays.
     Returns (frame, pieces dropped, pixels dropped)."""

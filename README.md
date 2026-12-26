@@ -60,7 +60,8 @@ natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
 - 선택 출력: `--keyed-png`(배경만 지운 원본 크기 PNG), `--frames-png`(출력 칸 크기 프레임을 딱 맞게 자른 PNG + `<이름>.frames.json`).
 - `--keyed-png-only`는 배경 지운 PNG 하나만 저장합니다(시트·strip·GIF·manifest 없음). 검사와 종료 코드는 그대로이고, 크기를
   바꾸지 않으므로 `upscaled`·`downscaled`는 나오지 않습니다. 같은 폴더의 이전 시트와 manifest는 건드리지 않고, 이전
-  `_keyed.png`를 이번에 다시 쓰지 못하면 `stale_output`으로 알립니다. `pack`은 `이름_anim_4f_keyed.png`도 띠로 읽습니다.
+  `_keyed.png`를 이번에 다시 쓰지 못하면 `stale_output`으로 알립니다. 나중에 같은 폴더에 시트를 `--force`로 다시 만들면
+  예전에 natjang이 만든 파일로 보고 `_keyed.png`를 지울 수 있으니 폴더를 따로 쓰세요. `pack`은 `이름_anim_4f_keyed.png`도 띠로 읽습니다.
 - `--parts`는 파츠 시트·조각 그림용입니다. 격자·프레임 검사를 끄고 배경 제거와 별 마크만 보며, 배경 지운 PNG만 저장합니다.
   끈 동안은 빈 칸, 잘린 그림(`touches_edge`), 같은 프레임, 틀린 격자를 알려 주지 않습니다. 쓰이지 않을 옵션(`--grid`,
   `--motion`, `--preset`, `--padding` 등)을 함께 주면 거부합니다.
