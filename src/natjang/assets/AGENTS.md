@@ -13,6 +13,7 @@ natjang process sheets.zip --out-dir out --json       # 후처리와 패킹
 natjang process sheet.png --out-dir out --grid 4x4 --directions S,W,E,N --lossless
 natjang manifest out --json                           # manifest.json 재생성·검증
 natjang process sheet.png --out-dir out --frames-png --keyed-png --json
+natjang process parts/ --out-dir out --parts --max-files 500 --json   # 파츠: 배경 지운 PNG만
 natjang pack out --out atlas/atlas.webp --json        # 아틀라스 + atlas.json
 natjang pack --check atlas/atlas.json --json          # 쓰지 않고 검사
 natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zoom-edges --json
@@ -38,8 +39,12 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 - `--hole-threshold`(1~48), `--hole-min-px`: 갇힌 곳을 지우는 조건. `--despill strong`은 가장자리의 노랑·연두가 탁해질 수
   있고, `off`는 색이 남습니다. 초록 배경 그림에 가장자리 초록 테가 보이면 `strong`을 써 보세요.
 - `key_leftover`(참고)는 진한 배경색이 불투명하게 남은 자리입니다(`items[].key_leftover.boxes`). 그림 색일 수 있으니 먼저 보고,
-  남은 배경이면 `--clean-gaps`(진한 키색 화소를 모두 바꿉니다), 연기·빛·그물이면 `--mask-override`의 `"unmix_boxes":[[x,y,w,h]]`를 씁니다. 둘 다 색은 추정값이고
+  남은 배경이면 `--clean-gaps`(진한 키색 화소를 모두 바꿉니다. 그늘진 배경은 반투명하게 남으니 완전히 비우려면 그 자리에 `extra_seeds`), 연기·빛·그물이면 `--mask-override`의 `"unmix_boxes":[[x,y,w,h]]`를 씁니다. 둘 다 색은 추정값이고
   선명한 초록·마젠타 그림이 비칠 수 있으니 사용자가 원할 때만 쓰고 결과를 `strip.png`로 확인하세요.
+- `chroma_fringe` 0은 테가 없다는 뜻이 아닙니다(디스필이 고친 맨 바깥 1화소만 봅니다). `chroma_fringe_band`는 가장자리 6화소의
+  값이며 판정하지 않습니다. 그 색의 그림이면 정상인데도 큽니다. 배경 지운 PNG를 확대해서 확인하세요.
+- `--erode-edge N`(1~8)은 윤곽을 N화소 깎습니다. 가는 선·끈·반짝이가 사라질 수 있으니 사용자가 원할 때만 쓰고
+  `items[].edge_eroded.pieces_lost`를 알리세요. 빈 화소 둘레만 깎고, `protect_boxes` 안은 깎지 않습니다.
 - 알파 16 이상의 반투명은 그대로 둡니다. 15 이하뿐인 프레임은 빈 칸이 되고 `faint_frame_dropped`로 경고합니다.
   초록·마젠타 배경 위의 반투명 이펙트는 기본으로 불투명하게 남습니다. 투명 PNG로 받는 것이 정확합니다.
 
@@ -47,6 +52,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 
 - `--baseline-align bottom|row|center`: 생략하면 `--motion`을 따릅니다. `center`는 발 없는 이펙트용이며 이때 ax/by는 그림 중심입니다.
 - `--min-cc-px N`은 작은 조각을 지웁니다(기본 끔). 반짝이 같은 이펙트도 지워지니 사용자가 원할 때만 쓰세요.
+- 배경 지운 PNG만 필요하면 `--keyed-png-only`를 쓰세요(검사는 그대로, 다른 파일 없음). `--force`여도 이전 시트는 그대로 둡니다. 이전 `_keyed.png`를 다시 쓰지 못하면 `stale_output`이 붙으니 그 파일을 쓰지 마세요.
 - `--keyed-png`는 원본 크기, `--frames-png`는 출력 칸 크기로 줄인 뒤 자른 PNG입니다.
 - `pack`의 입력은 `process --frames-png` 폴더(또는 `*.frames.json`)나 PNG·무손실 WebP입니다. `이름_anim_4f.png`는 가로
   4장으로 나눕니다(기준점은 그림 아래 가운데, fps 8은 `fps_default`). 페이지가 여러 장이면 `outputs[]`를 읽으세요.
@@ -62,7 +68,9 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 
 - 격자는 생략하면 추정합니다. 알고 있으면 반드시 `--grid 열x행`으로 주세요.
 - 걷기 시트가 "중립, 왼발, 중립, 오른발" 순서면 `--cadence neutral`을 주세요.
-- 뼈대용 파츠 시트·아틀라스는 natjang에 넣지 마세요. `several_figures`가 나오면 `items[].several_figures[].boxes`(원본 화소)로 어떤 덩어리인지 보고 격자부터 확인하고, 파츠 시트라면 결과를 쓰지 마세요.
+- 뼈대용 파츠 시트·조각 그림은 `--parts`로 넣으세요. 격자·프레임 검사를 끄고 배경 제거와 별 마크만 봅니다(`parts_checks_off`).
+  이때 pass는 그 둘만 뜻하니 그렇게 알리세요. 애니메이션 프레임 시트의 경고를 없애려고 쓰지 마세요. 파츠별로 나누거나 재조립하지는 않습니다.
+- `--parts` 없이 `several_figures`가 나오면 `items[].several_figures[].boxes`(원본 화소)로 어떤 덩어리인지 보고 격자부터 확인하고, 파츠 시트라면 결과를 쓰지 말고 `--parts`로 다시 돌리세요.
   떨어진 무기·이펙트가 있는 정상 프레임도 이 경고를 받으니 `strip.png`로 가르세요. 경고가 없다고 파츠 시트가 아닌 것은 아닙니다.
 - `key_cut_with_clear_pixels`는 투명한 곳이 있는 입력에서 키색을 지웠다는 뜻입니다. `strip.png`에서 빠진 곳을 확인하세요.
 - `key_colour_kept`는 투명 입력의 초록·마젠타를 그림으로 보고 남겼다는 뜻입니다. 배경이 맞을 때만 `--key`를 주세요.
@@ -77,6 +85,9 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
   프레임이 똑같이 흐리면 값이 고릅니다. 절반보다 많이 흐리면 경고가 없으니, 1보다 훨씬 큰 장이 있으면 나머지를 `strip.png`로
   확인하세요. `fade_unjudged`에 적힌 열은 재지 못한 것입니다(통과가 아닙니다). 칸마다 방향이 다른 시트(8방향 한 줄 등)는 `--motion turn`을 주세요. 흐림을 비교하지
   않습니다(정말 흐린 장도 경고하지 않으니 `strip.png`를 보세요). 발 접지선 맞춤도 `other`처럼 하지 않습니다. 이펙트가 있는 프레임이 섞이면 이펙트 없는 프레임이 낮게 나올 수 있습니다.
+- `mark_too_dark`(참고)는 별 마크 경고 자리가 별이 있기에는 어둡고 걷어 낼 윤곽도 없다는 뜻입니다. 그림을 잘못 본 것일 가능성이 크니 그 자리를
+  사용자에게 보여 주세요. 이런 자리는 `--remove-mark`로도 지우지 않습니다.
+- 폴더·zip은 200개까지입니다. `too_many_files`면 `--max-files N`을 주세요.
 - `mark_on_small_image`(참고)는 짧은 변이 168px 미만인 그림에서 별 모양이 보였지만 판정하지 않았다는 뜻입니다.
 - `downscaled`(참고)가 있으면 원본에서 잰 좌표는 결과에 맞지 않습니다.
 - 대기는 `--motion idle`, 공격처럼 몸이 앞으로 나가는 동작은 `--motion attack`, 열마다 방향이 다른 시트는 `--motion turn`입니다.
@@ -95,7 +106,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 `--json`이면 stdout에는 JSON만 나옵니다(옵션 오류 포함). `status`, `items[]`, `warnings[]`를 읽으세요.
 
 `level: "note"`는 판정에 넣지 않은 참고입니다(`grid_guessed`, `directions_unnamed`, `stride_unjudged`, `edge_key_colour`, `downscaled`, `fade_unjudged`, `mark_on_small_image`, `holes_removed`, `holes_kept`, `soft_alpha_only`, `duplicate_unjudged`,
-`specks_removed`, `backdrop_in_protect_box`, `key_leftover`, `background_unmixed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
+`specks_removed`, `edge_eroded`, `parts_checks_off`, `mark_too_dark`, `backdrop_in_protect_box`, `key_leftover`, `background_unmixed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
 `soft_alpha_only`는 그 열에 알파 128 이상 화소가 없다는 뜻이고(사라지는 이펙트면 정상), `duplicate_unjudged`는 두 반투명
 프레임이 같은 그림인지 판정하지 못했다는 뜻입니다(통과가 아닙니다).
 JSON에는 `outputs[]`(쓴 파일)와 `items[].metrics`(`pack`은 최상위 `metrics`)도 있습니다.

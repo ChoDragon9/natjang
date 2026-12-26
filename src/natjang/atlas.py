@@ -25,7 +25,7 @@ from .report import NatjangError, finding
 
 FRAMES_SUFFIX = ".frames.json"
 OUT_SUFFIXES = (".webp", ".png")
-STRIP_NAME = re.compile(r"^(?P<group>.+)_anim_(?P<count>\d+)f$")
+STRIP_NAME = re.compile(r"^(?P<group>.+)_anim_(?P<count>\d+)f(?:_keyed)?$")  # _keyed: our own keyed PNG
 WIDTH_TRIES = 32  # page widths compared when packing: a search effort, not a threshold
 SPRITE_INTS = ("atlas", "x", "y", "w", "h", "ow", "oh", "ox", "oy")
 

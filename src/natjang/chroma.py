@@ -300,6 +300,35 @@ def fringe_share(rgba: np.ndarray, kind: str, ignore: np.ndarray | None = None) 
     return float((dominance(rgba[..., :3], kind)[ring] > limits.FRINGE_DOMINANCE.value).mean())
 
 
+def fringe_band(rgba: np.ndarray, kind: str, ignore: np.ndarray | None = None) -> float:
+    """fringe_share over FRINGE_BAND px instead of the outermost one. Art of that colour counts too."""
+    solid = rgba[..., 3] >= limits.EMPTY_ALPHA.value
+    band = solid & ndimage.binary_dilation(~solid, structure=EIGHT, iterations=int(limits.FRINGE_BAND.value))
+    if ignore is not None:
+        band &= ~ignore
+    if not band.any():
+        return 0.0
+    return float((dominance(rgba[..., :3], kind)[band] > limits.FRINGE_DOMINANCE.value).mean())
+
+
+def erode_edge(rgba: np.ndarray, px: int, protect: np.ndarray | None = None) -> tuple[int, int]:
+    """Pull the outline in by px, in place: near an empty pixel each alpha becomes the lowest within px of
+    it, so a soft edge stays soft. See-through parts away from any empty pixel do not spread. The border
+    of the picture is not an outline.
+    Returns (pixels that became empty, separate pieces that vanished whole)."""
+    before = rgba[..., 3].copy()
+    reach = 2 * (px + int(limits.EDGE_RADIUS.value)) + 1  # the outline and its soft edge
+    outline = ndimage.maximum_filter(before < limits.EMPTY_ALPHA.value, size=reach, mode="nearest")
+    alpha = np.where(outline, ndimage.minimum_filter(before, size=2 * px + 1, mode="nearest"), before)
+    if protect is not None:
+        alpha[protect] = before[protect]
+    rgba[..., 3] = alpha
+    rgba[alpha == 0] = 0
+    was, still = before >= limits.EMPTY_ALPHA.value, alpha >= limits.EMPTY_ALPHA.value
+    labels, count = ndimage.label(was, structure=EIGHT)
+    return int((was & ~still).sum()), count - len(np.unique(labels[still]))
+
+
 def key_like_material(rgba: np.ndarray, kind: str, ignore: np.ndarray | None = None) -> float:
     """Share of the artwork's interior that is coloured like the key (e.g. a green cloak on green)."""
     solid = rgba[..., 3] >= limits.OPAQUE_ALPHA.value

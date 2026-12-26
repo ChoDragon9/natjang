@@ -49,6 +49,9 @@ class Options:
     max_bytes: int | None = None
     clean_gaps: bool = False
     all_boxes: bool = False
+    keyed_only: bool = False     # write the keyed PNG and nothing else
+    parts: bool = False          # separate parts, not animation frames: keying and mark checks only
+    erode_edge: int | None = None
 
 
 @dataclass
@@ -153,8 +156,44 @@ def _left_behind(item: dict, keyed: np.ndarray, kind: str, protect: np.ndarray |
     return [finding(
         "key_leftover", f"배경색이 진하게 남은 화소가 있습니다: {count}곳({total}화소){listed}. 그림 색일 수도 있어 판정하지 않습니다.",
         level="note", value={"pixels": total, "count": count}, limit=limits.LEFTOVER_DOMINANCE,
-        next_action="items[].key_leftover.boxes 자리를 확인하세요. 남은 배경이면 --clean-gaps, 연기·빛이면 "
-                    "--mask-override 의 unmix_boxes 를 쓰세요.")]
+        next_action="items[].key_leftover.boxes 자리를 확인하세요. 남은 배경이면 --clean-gaps(그늘진 곳은 반투명하게 남음)나 "
+                    "완전히 비우는 --mask-override 의 extra_seeds, 연기·빛이면 unmix_boxes 를 쓰세요.")]
+
+
+def _erode(item: dict, keyed: np.ndarray, px: int | None, protect: np.ndarray | None) -> list[dict]:
+    """--erode-edge. Changes keyed in place."""
+    if px is None:
+        return []
+    pixels, pieces = chroma.erode_edge(keyed, px, protect)
+    item["edge_eroded"] = {"px": px, "removed_px": pixels, "pieces_lost": pieces}
+    return [finding("edge_eroded", f"윤곽을 {px}px 깎아 {pixels}화소를 지웠습니다. 통째로 사라진 조각: {pieces}개.",
+                    level="note", value=item["edge_eroded"],
+                    next_action="가는 선·끈·반짝이가 사라지지 않았는지 확인하세요. protect_boxes 안은 깎지 않습니다.")]
+
+
+def _key_report(item: dict, keyed: np.ndarray, background: chroma.Background, protect: np.ndarray | None,
+                mark_mask: np.ndarray | None, most: int | None) -> list[dict]:
+    """What the cut left of the key colour."""
+    findings = []
+    if background.kind in chroma.KEYS:
+        item["chroma_fringe"] = round(chroma.fringe_share(keyed, background.kind, protect), 5)
+        item["chroma_fringe_band"] = round(chroma.fringe_band(keyed, background.kind, protect), 5)
+        findings += _left_behind(item, keyed, background.kind, protect, mark_mask, most)
+        material = chroma.key_like_material(keyed, background.kind, protect)
+        if material > limits.KEY_MATERIAL_SHARE.value:
+            findings.append(finding(
+                "key_coloured_art", "그림 안에 배경색과 비슷한 색이 있습니다. 배경이 남았거나 그림이 지워졌을 수 있습니다.",
+                value=round(material, 4),
+                limit=limits.KEY_MATERIAL_SHARE,
+                next_action="strip.png에서 남은 배경과 빠진 곳을 확인하고, 필요하면 배경색을 바꿔 생성하세요."))
+    elif background.kind == "transparent":
+        halo = max(chroma.fringe_share(keyed, kind) for kind in chroma.KEYS)
+        item["chroma_fringe"] = round(halo, 5)
+        if halo > limits.FRINGE_SHARE.value:
+            findings.append(finding("edge_key_colour", "투명 입력의 가장자리에 초록/마젠타 색이 있습니다. 그림 색일 수 있습니다.",
+                                    level="note", value=round(halo, 5), limit=limits.FRINGE_SHARE,
+                                    next_action="strip.png 가장자리를 확인하세요."))
+    return findings
 
 
 def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, source_format: str,
@@ -190,8 +229,13 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
     mask = watermark.footprint(mark, rgba.shape[:2])
     restored, passes = watermark.remove(rgba, mark, noted.marks if told else 1)
     # removing a false match damages art, unless the file itself says the star is there
-    uncertain = remove and not told and (mark.score < limits.MARK_SNAP.value
-                                         or watermark.at_measured(rgba, mark) and not watermark.comes_off(rgba, mark))
+    patch = np.s_[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size, 3]
+    dark = watermark.too_dark(rgba, mark) if (rgba[patch] >= limits.OPAQUE_ALPHA.value).all() else None
+    # dark alone is not enough: lossy files dim a real star's edge, so it must also not come off
+    lifts = watermark.comes_off(rgba, mark)
+    impossible = dark is not None and dark > limits.MARK_FLOOR_SHARE.value and not lifts
+    uncertain = remove and not told and (mark.score < limits.MARK_SNAP.value or impossible
+                                         or watermark.at_measured(rgba, mark) and not lifts)
     remove = remove and not uncertain
     keyed_restored = chroma.cut(restored, background, keying)
     art = segment.art_mask(keyed_restored.rgba)
@@ -202,7 +246,8 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
     overlap = int((np.isin(labels, reaching[reaching > 0]) & mask).sum())
     info = {"box": mark.box, "score": round(mark.score, 3), "profile": mark.profile,
             "at_expected_position": mark.expected_position, "overlaps_art_px": overlap, "removed": remove,
-            "known_from": "file_record" if told else "picture"}
+            "known_from": "file_record" if told else "picture",
+            "too_dark_share": None if dark is None else round(dark, 3)}
     if remove:
         info["passes"] = passes
     findings = [finding(
@@ -211,11 +256,18 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
         else "보이는 별 마크가 있다고 파일에 기록되어 있습니다. 그대로 두었습니다." if told
         else "보이는 별 마크로 보이는 것이 있습니다. 그대로 두었습니다.",
         value=info, limit=limits.MARK_SCORE,
-        next_action="" if remove else "원본이 손대지 않은 파일이면 process --remove-mark 를 쓰세요.")]
+        next_action="" if remove else "그 자리를 눈으로 확인하세요. 별이 없으면 그대로 두세요." if impossible
+        else "원본이 손대지 않은 파일이면 process --remove-mark 를 쓰세요.")]
     if uncertain:
         findings.append(finding("mark_uncertain", "별 마크인지 확실하지 않아 지우지 않았습니다.",
-                                value=round(mark.score, 3), limit=limits.MARK_SNAP,
+                                value=round(mark.score, 3),
+                                limit=limits.MARK_SNAP if mark.score < limits.MARK_SNAP.value else None,
                                 next_action="strip.png에서 그 자리를 확인하세요."))
+    if impossible and not told:  # the numbers behind this are provisional: it is said beside the warning
+        findings.append(finding(
+            "mark_too_dark", f"별 마크 경고 자리가 별이 있기에는 어둡습니다({dark:.0%}). 그림의 일부를 잘못 본 것일 수 있습니다.",
+            level="note", value=round(dark, 3), limit=limits.MARK_FLOOR_SHARE,
+            next_action="그 자리를 눈으로 보고 별이 없으면 gemini_mark 경고를 무시해도 됩니다."))
     if remove and (left := watermark.left_over(restored, mark)) > limits.MARK_LEFT.value:
         findings.append(finding("mark_left_over", "지운 자리에 별 모양이 남았을 수 있습니다.",
                                 value=round(left, 3), limit=limits.MARK_LEFT,
@@ -288,6 +340,8 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         findings.append(finding("unmix_not_applied",
                                 "배경이 초록·마젠타가 아니어서 --clean-gaps 와 unmix_boxes 를 적용하지 않았습니다.", level="note",
                                 next_action="투명 배경 입력에는 이 옵션을 빼세요."))
+    whole = keyed if options.erode_edge is None else keyed.copy()  # frame checks judge the art as drawn
+    findings += _erode(item, keyed, options.erode_edge, keying.protect)
     if loaded.name in options.overrides:
         item["mask_override"] = {"protected_px": int(keying.protect.sum()), "removed_px": int(keying.remove.sum()),
                                  "seeded_px": cut.seeded, "seeds": cut.seeds,
@@ -312,10 +366,16 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         art = art & ~mark_mask
     if not art.any():
         findings.append(finding("no_art", "배경을 빼고 나니 남는 그림이 없습니다.", level="fail",
-                                next_action="--key 와 입력 파일을 확인하세요."))
+                                next_action="--key 와 입력 파일을 확인하세요."
+                                + (" --erode-edge 를 빼거나 줄여 보세요." if options.erode_edge else "")))
         return Sheet(item, findings)
 
-    detected = segment.detect_grid(art)
+    if options.parts:
+        findings += _key_report(item, keyed, background, keying.protect, mark_mask, _most(options))
+        return Sheet(item, findings, keyed=keyed)
+
+    drawn = segment.art_mask(whole)
+    detected = segment.detect_grid(drawn if mark_mask is None else drawn & ~mark_mask)
     cols, rows = options.grid or detected
     item["grid"] = f"{cols}x{rows}"
     item["grid_detected"] = f"{detected[0]}x{detected[1]}"
@@ -347,7 +407,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     if options.match_height is not None and options.match_height >= cols:
         raise NatjangError("bad_match_height", f"--match-height 는 0~{cols - 1}입니다.", "열 번호를 확인하세요.")
 
-    frames, split_findings = segment.split(keyed, cols, rows, expected=options.frames, ignore=mark_mask)
+    frames, split_findings = segment.split(whole, cols, rows, expected=options.frames, ignore=mark_mask)
     findings += split_findings
     if options.min_cc_px is not None:
         cleaned = [segment.drop_specks(frame, options.min_cc_px) for frame in frames]
@@ -360,8 +420,17 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
                 value={**item["specks_removed"], "min_cc_px": options.min_cc_px},
                 next_action="strip.png에서 반짝이나 파편 같은 이펙트가 지워지지 않았는지 확인하세요."))
 
+    checked = frames
+    if options.erode_edge is not None:  # the output is cut from the eroded picture
+        frames, after = segment.split(keyed, cols, rows, expected=options.frames, ignore=mark_mask)
+        said = {(f["code"], f["message"]) for f in split_findings}
+        findings += [f for f in after if f["code"] in ("empty_cell", "faint_frame_dropped")
+                     and (f["code"], f["message"]) not in said]
+        if options.min_cc_px is not None:
+            frames = [segment.drop_specks(frame, options.min_cc_px)[0] for frame in frames]
+
     crowded, xs, ys = {}, segment.edges(width, cols), segment.edges(height, rows)
-    for f in frames:
+    for f in checked:
         pieces = segment.pose_blobs(f.mask)
         if len(pieces) > 1:  # boxes in source px, like every other box in the item
             left, top = xs[f.col] + f.x, ys[f.row] + f.y
@@ -376,7 +445,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
             value=max(crowded.values()), limit=limits.POSE_BLOB_SHARE,
             next_action="items[].several_figures 의 상자로 어떤 덩어리인지 보세요. --grid 를 확인하세요. 파츠 시트·아틀라스면 결과를 쓰지 마세요. 몸에서 떨어진 무기·이펙트라면 strip.png를 확인한 뒤 쓰면 됩니다."))
 
-    for frame in frames:  # margin of zero against the sheet or the cell
+    for frame in checked:  # margin of zero against the sheet or the cell
         xs, ys = segment.edges(width, cols), segment.edges(height, rows)
         cw, ch = xs[frame.col + 1] - xs[frame.col], ys[frame.row + 1] - ys[frame.row]
         fy, fx = np.nonzero(frame.mask)
@@ -388,24 +457,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
             findings.append(finding("touches_edge", f"r{frame.row}c{frame.col}: 그림이 칸 경계에 닿거나 넘습니다.",
                                     next_action="잘린 부분이 없는지 원본을 확인하세요."))
 
-    if background.kind in chroma.KEYS:
-        item["chroma_fringe"] = round(chroma.fringe_share(keyed, background.kind, keying.protect), 5)
-        findings += _left_behind(item, keyed, background.kind, keying.protect, mark_mask, _most(options))
-        material = chroma.key_like_material(keyed, background.kind, keying.protect)
-        if material > limits.KEY_MATERIAL_SHARE.value:
-            findings.append(finding(
-                "key_coloured_art", "그림 안에 배경색과 비슷한 색이 있습니다. 배경이 남았거나 그림이 지워졌을 수 있습니다.",
-                value=round(material, 4),
-                limit=limits.KEY_MATERIAL_SHARE,
-                next_action="strip.png에서 남은 배경과 빠진 곳을 확인하고, 필요하면 배경색을 바꿔 생성하세요."))
-
-    elif background.kind == "transparent":
-        halo = max(chroma.fringe_share(keyed, kind) for kind in chroma.KEYS)
-        item["chroma_fringe"] = round(halo, 5)
-        if halo > limits.FRINGE_SHARE.value:
-            findings.append(finding("edge_key_colour", "투명 입력의 가장자리에 초록/마젠타 색이 있습니다. 그림 색일 수 있습니다.",
-                                    level="note", value=round(halo, 5), limit=limits.FRINGE_SHARE,
-                                    next_action="strip.png 가장자리를 확인하세요."))
+    findings += _key_report(item, keyed, background, keying.protect, mark_mask, _most(options))
 
     cell = (width // cols, height // rows)
     preset_default, lowest, highest = pack.PRESETS[options.preset]
@@ -414,7 +466,9 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         raise NatjangError("bad_cell", f"--cell 은 {options.preset} 프리셋에서 {lowest}~{highest}입니다.",
                            "범위 안의 값을 쓰세요.")
     out_cell = pack.out_cell(cell, long_side)
-    if max(cell) < long_side:
+    if options.keyed_only:
+        pass  # nothing is resized: the keyed PNG has the size of the input
+    elif max(cell) < long_side:
         findings.append(finding("upscaled", f"원본 칸 {max(cell)}px가 목표 {long_side}px보다 작아 확대됩니다.",
                                 next_action="더 큰 해상도로 생성하거나 작은 프리셋을 쓰세요."))
     elif max(cell) > long_side:
@@ -422,8 +476,11 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
                                 f"원본 칸 {cell[0]}x{cell[1]}px를 {out_cell[0]}x{out_cell[1]}px로 줄입니다. 원본에서 잰 좌표는 결과에 맞지 않습니다.",
                                 level="note", next_action="원본 크기가 필요하면 natjang 결과 대신 원본을 쓰세요."))
     if not frames:
-        return Sheet(item, findings, cols, rows, directions)
-    if 2 * options.padding >= min(out_cell):
+        return Sheet(item, findings, cols, rows, directions, keyed=keyed)
+    padding = options.padding
+    if options.keyed_only:
+        padding = min(padding, (min(out_cell) - 1) // 2)
+    if 2 * padding >= min(out_cell):
         raise NatjangError("bad_padding", f"--padding {options.padding}px가 출력 칸 {out_cell[0]}x{out_cell[1]}에 비해 큽니다.",
                            "--padding 을 줄이거나 --cell 을 키우세요.")
 
@@ -441,15 +498,16 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
 
     align = anchor.alignment(options.motion, options.baseline_align)
     item["baseline_align"] = align
-    placement = anchor.place(measured, cell, out_cell, options.motion, options.padding, align)
+    placement = anchor.place(measured, cell, out_cell, options.motion, padding, align)
     item["scale"] = round(placement.scale, 6)
     item["out_cell"] = list(out_cell)
     gone = [f"r{r}c{c}" for (r, c), value in sorted(placement.cells.items()) if not value[..., 3].any()]
-    if gone:
+    if gone and not options.keyed_only:
         findings.append(finding("art_lost", f"출력에서 그림이 사라진 칸: {', '.join(gone)}", level="fail",
                                 next_action="--padding 과 프리셋을 확인하세요."))
     item["centroid_drift_px"] = placement.drift
-    _add_out_boxes(item, placement, frames, segment.edges(width, cols), segment.edges(height, rows))
+    if not options.keyed_only:
+        _add_out_boxes(item, placement, frames, segment.edges(width, cols), segment.edges(height, rows))
     views = {key: qa.game_view(value) for key, value in placement.cells.items()}
 
     rows_report = {}
@@ -589,7 +647,7 @@ def metrics(item: dict) -> dict:
     return {"key_color": item.get("chroma"), "key_estimate": item.get("key_estimate"),
             "holes_removed": holes.get("count"), "holes_removed_px": holes.get("pixels"),
             "seeded_px": (item.get("mask_override") or {}).get("seeded_px"),
-            "chroma_fringe": item.get("chroma_fringe"),
+            "chroma_fringe": item.get("chroma_fringe"), "chroma_fringe_band": item.get("chroma_fringe_band"),
             "key_leftover_px": (item.get("key_leftover") or {}).get("pixels", 0 if item.get("chroma_fringe") is not None else None),
             "alpha0_rgb_nonzero": item.get("webp", {}).get("alpha0_rgb_nonzero"),
             "watermark_detected": item.get("watermark") is not None,
@@ -600,6 +658,11 @@ def render(sheet: Sheet, stem: str, options: Options, *, packed: bool) -> dict[s
     """Output files for one sheet, as name -> bytes. Fills in the item's output fields."""
     item, placement = sheet.item, sheet.placement
     files: dict[str, bytes] = {}
+    if options.keyed_only or options.parts:
+        if packed and sheet.keyed is not None and status_of(sheet.findings) != "fail":
+            files[f"{stem}_keyed.png"] = _png(sheet.keyed)
+            item["keyed_png"] = f"{stem}_keyed.png"
+        return files
     if placement is None:
         return files
     anchor_xy = (placement.ax, placement.by)

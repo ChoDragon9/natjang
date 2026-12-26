@@ -118,8 +118,14 @@ def build_parser() -> Parser:
     shared.add_argument("--fade-warn", type=_ranged(float, 0.01, 1), metavar="N",
                         help="행 중앙값 대비 선명도가 N보다 낮은 프레임을 경고 (기본값 없음)")
     shared.add_argument("--fps", type=_ranged(float, 1, 50), default=float(limits.DEFAULT_FPS.value))
-    shared.add_argument("--max-files", type=_ranged(int, 1, 100000))
-    shared.add_argument("--max-mb", type=_ranged(int, 1, 65536))
+    shared.add_argument("--parts", action="store_true",
+                        help="따로 떨어진 파츠 그림: 격자·프레임 검사를 끄고 배경 제거와 별 마크만 봄. process는 배경 지운 PNG만 저장")
+    shared.add_argument("--erode-edge", type=_ranged(int, 1, 8), metavar="N",
+                        help="배경을 지운 뒤 윤곽을 N화소 깎음 (기본 끔, 가는 선은 사라질 수 있음)")
+    shared.add_argument("--max-files", type=_ranged(int, 1, 100000), metavar="N",
+                        help=f"한 번에 읽을 파일 수 상한 (기본 {int(limits.ZIP_MAX_FILES.value)}, 넘으면 아무것도 처리하지 않음)")
+    shared.add_argument("--max-mb", type=_ranged(int, 1, 65536), metavar="N",
+                        help=f"입력 총 용량 상한 MB (기본 {int(limits.ZIP_MAX_BYTES.value) // 2 ** 20})")
     shared.add_argument("--force", action="store_true", help="이전 출력 덮어쓰기 (원본은 절대 안 덮음)")
     shared.add_argument("--json", action="store_true")
 
@@ -133,6 +139,8 @@ def build_parser() -> Parser:
     mark.add_argument("--remove-watermark", dest="remove_mark", type=_mark_choice, default=False,
                       metavar="auto|gemini|off", help="auto와 gemini는 --remove-mark 와 같음")
     process.add_argument("--keyed-png", action="store_true", help="배경만 지운 원본 크기 PNG도 저장")
+    process.add_argument("--keyed-png-only", action="store_true",
+                         help="배경만 지운 원본 크기 PNG만 저장 (시트·strip·GIF·manifest 없음, 검사는 그대로)")
     process.add_argument("--frames-png", action="store_true", help="프레임별로 딱 맞게 자른 PNG와 frames.json도 저장")
     process.add_argument("--max-bytes", type=_ranged(int, 1, 2 ** 40), metavar="N",
                          help="시트 파일이 N바이트를 넘으면 경고 (기본값 없음)")
@@ -159,7 +167,29 @@ def _options(args) -> pipeline.Options:
         hole_min_px=args.hole_min_px, despill=args.despill, min_cc_px=args.min_cc_px,
         baseline_align=args.baseline_align, keyed_png=getattr(args, "keyed_png", False),
         frames_png=getattr(args, "frames_png", False), max_bytes=getattr(args, "max_bytes", None),
-        clean_gaps=args.clean_gaps, all_boxes=args.all_boxes)
+        clean_gaps=args.clean_gaps, all_boxes=args.all_boxes, erode_edge=args.erode_edge, parts=args.parts,
+        keyed_only=getattr(args, "keyed_png_only", False))
+
+
+# options with a default: refused only when changed
+_UNUSED = {"parts": {"motion": "walk", "cadence": "contact", "preset": "char", "anchor_x": "head",
+                     "padding": int(limits.DEFAULT_PADDING.value), "fps": float(limits.DEFAULT_FPS.value), "q": 85},
+           "keyed_png_only": {"q": 85}}
+
+
+def _conflict(args) -> str | None:
+    """Options that --parts or --keyed-png-only would silently ignore."""
+    sheet_only = ("frames_png", "max_bytes", "lossless", "cell")
+    frame_only = ("grid", "frames", "directions", "match_height", "fade_warn", "min_cc_px", "baseline_align")
+    for mode, ignored in (("parts", sheet_only + frame_only), ("keyed_png_only", sheet_only)):
+        used = [name for name in ignored if getattr(args, name, None) is not None and getattr(args, name) is not False]
+        used += [name for name, default in _UNUSED[mode].items() if getattr(args, name, default) != default]
+        if getattr(args, mode, False) and used:
+            return f"--{mode.replace('_', '-')} 와 함께 쓸 수 없습니다: " \
+                + ", ".join("--" + name.replace("_", "-") for name in used)
+    if getattr(args, "parts", False) and args.command == "inspect" and args.out_dir:
+        return "inspect --parts 는 파일을 쓰지 않습니다. 그림이 필요하면 process --parts 를 쓰세요"
+    return None
 
 
 def _check_out_dir(out_dir: Path, source: Path) -> None:
@@ -280,6 +310,11 @@ def run(args) -> dict:
         path = Path(args.mask_override)
         options.overrides = override.load(path, [s.name for s in sources])
         protected.add(path.resolve())
+    if options.parts:
+        warnings.append(report.finding(
+            "parts_checks_off", "--parts: 격자·빈 칸·프레임·정렬·칸 경계·확대 검사를 하지 않았습니다. pass는 배경 제거와 별 마크만 뜻합니다.",
+            level="note"))
+    keyed_only = options.parts or options.keyed_only  # other files of an earlier run are left alone
     wrote_sheet = False
     stems: set[str] = set()
     for source in sources:
@@ -292,7 +327,12 @@ def run(args) -> dict:
             if out_dir:
                 files = pipeline.render(sheet, stem, options, packed=command == "process")
                 old = []
-                if command == "process" and args.force:
+                if keyed_only:
+                    if f"{stem}_keyed.png" not in files and (out_dir / f"{stem}_keyed.png").exists():
+                        sheet.findings.append(report.finding(
+                            "stale_output", f"이번에는 {stem}_keyed.png를 만들지 못했고, 이전 실행의 파일이 출력 폴더에 남아 있습니다.",
+                            next_action="그 파일을 쓰지 마세요. 직접 지우거나 다시 만드세요."))
+                elif command == "process" and args.force:
                     old = _previous_files(out_dir, stem, protected)
                     wrote_sheet = wrote_sheet or (out_dir / "manifest.json").exists()
                 elif command == "process" and f"{stem}.meta.json" not in files \
@@ -316,6 +356,11 @@ def run(args) -> dict:
         item["status"] = report.status_of(findings)
         statuses.append(item["status"])
         items.append(item)
+        if keyed_only:  # there is no strip.png to look at
+            for found in findings:
+                for part in ("message", "next_action"):
+                    if part in found:
+                        found[part] = found[part].replace("strip.png", "배경 지운 PNG")
         warnings += [{**f, "file": item["file"]} for f in findings]
     if wrote_sheet:
         found = _write_manifest(out_dir, protected, args.force)
@@ -344,7 +389,7 @@ def run_manifest(folder: str) -> dict:
 def human(payload: dict) -> str:
     lines = [f"{payload['command']}: {payload['status']}"]
     for item in payload["items"]:
-        lines.append(f"  {item['file']}: {item['status']}" + (f" -> {item['output']}" if item.get("output") else ""))
+        lines.append(f"  {item['file']}: {item['status']}" + (f" -> {where}" if (where := item.get("output") or item.get("keyed_png")) else ""))
     for warning in payload["warnings"]:
         where = f"{warning['file']}: " if warning.get("file") else ""
         lines.append(f"  [{warning['level']}] {warning['code']}: {where}{warning['message']}"
@@ -359,6 +404,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if getattr(args, "key_mode", None) == "floodfill" and (args.hole_threshold, args.hole_min_px) != (None, None):
         parser.error("--hole-threshold 와 --hole-min-px 는 --key-mode holes 에서만 씁니다")
+    if conflict := _conflict(args):
+        parser.error(conflict)
     if args.command == "guide":
         text = resources.files("natjang").joinpath("assets", "AGENTS.md").read_text(encoding="utf-8")
         if args.json:

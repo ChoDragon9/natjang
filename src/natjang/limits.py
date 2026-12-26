@@ -66,6 +66,10 @@ DUP_SHIFT_GAME_PX = Limit(3.0, "precedent", "agent-sprite-forge sheet_qc: +-3 ga
 POSE_BLOB_SHARE = Limit(0.20, "precedent", "sprite-gen component seed area (S52)")
 POSE_BLOB_MIN = Limit(120, "precedent", "sprite-gen component seed area in px (S52)")
 
+# reported only: how deep the rim measure looks. Despill repairs EDGE_RADIUS (3) px, so the outermost
+# pixel alone always reads clean; twice that depth shows what is left behind the repaired pixels
+FRINGE_BAND = Limit(6, "provisional", "no source; twice EDGE_RADIUS, value only")
+
 # watermark
 MARK_SCORE = Limit(0.35, "precedent", "GeminiWatermarkTool kDetectionThreshold (S25)")
 MARK_SNAP = Limit(0.60, "precedent", "GeminiWatermarkTool snap confidence; also gates --remove-mark (S25)")

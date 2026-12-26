@@ -165,14 +165,18 @@ def left_over(rgba: np.ndarray, mark: Mark) -> float:
     return float(_ncc(patch, alpha_map(mark.profile, mark.size))[0, 0])
 
 
-def carries(rgba: np.ndarray, mark: Mark, times: int = 1) -> bool:
-    """Whether the pixels are bright enough to hold that many stars. Blending white at alpha a leaves no
-    channel below a*255, so a patch that is darker there cannot have them on it."""
+def too_dark(rgba: np.ndarray, mark: Mark, times: int = 1) -> float:
+    """Share of the star's pixels that are too dark to hold that many stars. Blending white at alpha a
+    leaves no channel below a*255, so a patch that is darker there cannot have them on it."""
     alpha = alpha_map(mark.profile, mark.size)
     inside = alpha > float(limits.MARK_FLOOR_ALPHA.value)
     floor = (1.0 - (1.0 - alpha[inside]) ** times) * 255.0 - limits.MARK_FLOOR_SLACK.value
     low = rgba[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size, :3].min(axis=2)[inside]
-    return float((low < floor).mean()) <= limits.MARK_FLOOR_SHARE.value
+    return float((low < floor).mean())
+
+
+def carries(rgba: np.ndarray, mark: Mark, times: int = 1) -> bool:
+    return too_dark(rgba, mark, times) <= limits.MARK_FLOOR_SHARE.value
 
 
 def remove(rgba: np.ndarray, mark: Mark, recorded: int = 1) -> tuple[np.ndarray, int]:
