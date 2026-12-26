@@ -324,11 +324,12 @@ def test_despill_strengths(background, rim):
     assert lean["off"] > lean["conservative"] > lean["strong"] and lean["strong"] <= 0
 
 
-def test_despill_off_is_caught_by_the_fringe_check(run):
+def test_despill_off_leaves_a_higher_edge_number(run):
+    """The number is kept; it no longer warns (criterion 61)."""
     image = synth.sheet([synth.walk_cycle()])
     result = run(image, "--despill", "off")
-    assert "chroma_fringe" in result.codes and result.code == 3
-    assert "chroma_fringe" not in run(image).codes
+    assert result.item["chroma_fringe"] > run(image).item["chroma_fringe"] == 0
+    assert "chroma_fringe" not in result.codes
 
 
 def test_strong_limit_is_the_mean_of_red_and_blue():

@@ -129,6 +129,8 @@ class Keying:
     protect: np.ndarray | None = None     # pixels keying must leave as they are
     remove: np.ndarray | None = None      # pixels to clear whatever they are
     seeds: list = field(default_factory=list)  # [x, y]: clear the region of similar colour around it
+    unmix: np.ndarray | None = None       # where to turn mixed-in key back into transparency
+    clean_gaps: bool = False              # and the same for any pixel still strongly key-coloured
 
 
 @dataclass
@@ -137,6 +139,7 @@ class Cut:
     removed: list = field(default_factory=list)  # enclosed key-coloured regions that were cleared
     kept: list = field(default_factory=list)     # and those left in the picture
     seeded: int = 0                              # pixels cleared by extra seeds
+    by_seed: np.ndarray | None = None            # and which they are
 
 
 def _regions(labels: np.ndarray, chosen: np.ndarray, visible: np.ndarray, distance: np.ndarray) -> list[dict]:
@@ -183,7 +186,7 @@ def cut(rgba: np.ndarray, background: Background, keying: Keying | None = None) 
         by_seed |= region
     clear |= by_seed
     out = rgba.copy()
-    result = Cut(out, seeded=int(by_seed.sum()))
+    result = Cut(out, seeded=int(by_seed.sum()), by_seed=by_seed)
     if background.kind == "transparent":
         out[clear | (out[..., 3] == 0)] = 0
         return result
@@ -275,3 +278,59 @@ def key_like_material(rgba: np.ndarray, kind: str, ignore: np.ndarray | None = N
     if not interior.any() or kind not in KEYS:
         return 0.0
     return float((dominance(rgba[..., :3], kind)[interior] > limits.KEY_MIN_DOMINANCE.value).mean())
+
+
+def see_through(source: np.ndarray, keyed: np.ndarray, background: Background, keying: Keying,
+                *ignore: np.ndarray | None) -> tuple[int, int]:
+    """Turn key mixed into the art (smoke, glow, nets, narrow gaps) into transparency, in keyed.
+
+    The colour-difference matte of Vlahos, as given by Smith and Blinn (S62): the share of key in a
+    pixel is its key excess over that of the backdrop. One backdrop cannot settle the true colour, so
+    art that leans to the key turns see-through too; that is why both uses are opt-in. Work starts from
+    the source pixels, so faint parts the hard cut removed inside a box come back.
+    Returns (pixels changed by boxes, pixels changed as gaps)."""
+    kind, key = background.kind, background.key
+    rgb = source[..., :3].astype(np.float32)
+    share = np.clip(dominance(rgb, kind) / float(dominance(key, kind)), 0.0, 1.0)
+    cleared = (keyed[..., 3] == 0) & (np.linalg.norm(rgb - key, axis=2) <= limits.KEY_TOLERANCE.value)
+    # the backdrop is never exactly the key: what is left of it at this noise level stays empty
+    noise = float(np.percentile(1.0 - share[cleared], 99)) if cleared.any() else 0.0
+    off = np.zeros(share.shape, bool)
+    for mask in (keying.protect, keying.remove, *ignore):  # what a seed cleared stays cleared
+        if mask is not None:
+            off |= mask
+    mixed = (share > noise) & (source[..., 3] >= limits.EMPTY_ALPHA.value) & ~off
+
+    boxes = mixed & keying.unmix if keying.unmix is not None else np.zeros(share.shape, bool)
+    gaps = np.zeros(share.shape, bool)
+    if keying.clean_gaps:
+        strong = dominance(keyed[..., :3], kind) > limits.LEFTOVER_DOMINANCE.value
+        gaps = mixed & strong & (keyed[..., 3] > 0) & ~boxes
+    chosen = boxes | gaps
+    if chosen.any():
+        alpha = 1.0 - share[chosen]
+        colour = (rgb[chosen] - (1.0 - alpha)[:, None] * key) / np.maximum(alpha, 1e-3)[:, None]
+        alpha = np.clip((alpha - noise) / max(1e-3, 1.0 - noise), 0.0, 1.0)
+        out = np.empty((len(alpha), 4), np.uint8)
+        out[:, :3] = np.round(np.clip(colour, 0.0, 255.0))
+        out[:, 3] = np.minimum(np.round(alpha * 255), source[..., 3][chosen])
+        out[out[:, 3] == 0] = 0
+        keyed[chosen] = out
+    return int(boxes.sum()), int(gaps.sum())
+
+
+def left_over(rgba: np.ndarray, kind: str, ignore: np.ndarray, most: int) -> tuple[int, int, list[dict]]:
+    """(pixels, regions, box and size of the largest) of what is opaque and still strongly key-coloured."""
+    found = (rgba[..., 3] >= limits.SOLID_ALPHA.value) & ~ignore & (
+        dominance(rgba[..., :3], kind) > limits.LEFTOVER_DOMINANCE.value)
+    labels, count = ndimage.label(found, structure=EIGHT)
+    if not count:
+        return 0, 0, []
+    sizes = np.bincount(labels.ravel(), minlength=count + 1)[1:]
+    boxes = ndimage.find_objects(labels)
+    spots = []
+    for index in np.argsort(-sizes, kind="stable")[:most]:  # only the listed ones are spelled out
+        ys, xs = boxes[index]
+        spots.append({"box": [int(xs.start), int(ys.start), int(xs.stop - xs.start), int(ys.stop - ys.start)],
+                      "pixels": int(sizes[index])})
+    return int(sizes.sum()), int(count), spots

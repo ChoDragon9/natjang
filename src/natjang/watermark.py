@@ -52,6 +52,9 @@ def alpha_map(profile: str, size: int) -> np.ndarray:
     return alpha
 
 
+# A 48 px star with a 96 px margin, measured on real Gemini outputs of these exact sizes (S60). The
+# spot is taken as it is: searching a few pixels around it moved the match off the star on art.
+MEASURED_SPOTS = {(1248, 832): 96, (1152, 864): 96, (1344, 756): 96}
 # A 48 px star of the v2 look, by exact image size: margin to the right and bottom edges (S55).
 # Only these sizes are confirmed there, so only these can raise a warning on their own.
 MEDIUM_MARGINS = {
@@ -116,11 +119,88 @@ def _best_at(grey: np.ndarray, spots: list[tuple[str, int, int, int]], floor: fl
     return best
 
 
+def measured(rgba: np.ndarray) -> Mark | None:
+    """The mark at the measured spot of this exact size, whatever it scores there. None for another
+    size, or where the pixels are too dark to hold a star."""
+    height, width = rgba.shape[:2]
+    margin = MEASURED_SPOTS.get((width, height))
+    if margin is None:
+        return None
+    x, y = width - margin - 48, height - margin - 48
+    score = float(_ncc(_grey(rgba)[y:y + 48, x:x + 48], alpha_map("v2", 48))[0, 0])
+    mark = Mark(x, y, 48, "v2", score, True)
+    return mark if carries(rgba, mark) else None
+
+
+def at_measured(rgba: np.ndarray, mark: Mark) -> bool:
+    height, width = rgba.shape[:2]
+    margin = MEASURED_SPOTS.get((width, height))
+    return margin is not None and mark.box == [width - margin - 48, height - margin - 48, 48, 48]
+
+
+def _edges(patch: np.ndarray, alpha: np.ndarray) -> float:
+    """Mean brightness step across the outline of the star: positive where the inside is lighter."""
+    ty, tx = np.gradient(alpha)
+    steep = np.hypot(tx, ty)
+    outline = steep > 0.02
+    py, px = np.gradient(patch)
+    step = (px * tx + py * ty)[outline] / steep[outline]
+    return float(np.clip(step, -40.0, 40.0).mean())
+
+
+def comes_off(rgba: np.ndarray, mark: Mark) -> bool:
+    """Whether there is a lighter star outline there that undoing the blend makes weaker. Flat or
+    unrelated art has none, and taking a star off it would burn a dark one in."""
+    alpha = alpha_map(mark.profile, mark.size)
+    box = np.s_[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size]
+    before = _edges(_grey(rgba)[box], alpha)
+    after = _edges(_grey(unblend(rgba, mark))[box], alpha)
+    return before > limits.MARK_EDGE_STEP.value and abs(after) < before
+
+
+def left_over(rgba: np.ndarray, mark: Mark) -> float:
+    """How much the patch still correlates with the star, signed: high means a star is still there,
+    below zero that more was taken off than was there."""
+    patch = _grey(rgba)[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size]
+    return float(_ncc(patch, alpha_map(mark.profile, mark.size))[0, 0])
+
+
+def carries(rgba: np.ndarray, mark: Mark, times: int = 1) -> bool:
+    """Whether the pixels are bright enough to hold that many stars. Blending white at alpha a leaves no
+    channel below a*255, so a patch that is darker there cannot have them on it."""
+    alpha = alpha_map(mark.profile, mark.size)
+    inside = alpha > float(limits.MARK_FLOOR_ALPHA.value)
+    floor = (1.0 - (1.0 - alpha[inside]) ** times) * 255.0 - limits.MARK_FLOOR_SLACK.value
+    low = rgba[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size, :3].min(axis=2)[inside]
+    return float((low < floor).mean()) <= limits.MARK_FLOOR_SHARE.value
+
+
+def remove(rgba: np.ndarray, mark: Mark, recorded: int = 1) -> tuple[np.ndarray, int]:
+    """Undo the blend once, or more often when the file's own record counts more marks: an output made
+    from an earlier output can carry both. The earlier star may also have been redrawn away, so only
+    counts the pixels can hold are tried, and of those the one leaving the least star-like patch."""
+    tries = {1: unblend(rgba, mark)}
+    for times in range(2, min(recorded, int(limits.MARK_PASSES.value)) + 1):
+        if not carries(rgba, mark, times):
+            break
+        tries[times] = unblend(tries[times - 1], mark)
+    passes = min(tries, key=lambda times: abs(left_over(tries[times], mark)))
+    return tries[passes], passes
+
+
 def find(rgba: np.ndarray) -> Mark | None:
-    """A mark at a position the Gemini app is reported to use (S25, S53, S55). This one may warn."""
+    """A mark at a position the Gemini app is reported to use (S25, S53, S55, S60). This one may warn."""
     height, width = rgba.shape[:2]
     grey = _grey(rgba)
-    best = _best_at(grey, expected_positions(width, height), limits.MARK_SCORE.value)
+    spots = expected_positions(width, height)
+    exact = measured(rgba)
+    if exact is not None and exact.score < limits.MARK_SCORE.value:
+        exact = None
+    if exact is not None:  # the scaled guesses that lie on the measured spot would only shift it
+        spots = [s for s in spots if abs(s[2] - exact.x) >= 48 or abs(s[3] - exact.y) >= 48]
+    best = _best_at(grey, spots, limits.MARK_SCORE.value)
+    if exact is not None and (best is None or exact.score >= best.score):
+        best = exact
     if (width, height) in MEDIUM_MARGINS:
         # an added spot must reach the higher confidence: real stars there score near 1, shapes do not
         spot = _at_corner([("v2", 48, MEDIUM_MARGINS[width, height])], width, height)

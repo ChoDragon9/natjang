@@ -27,9 +27,12 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 - `--mask-override 파일.json`: `{"protect_boxes":[[x,y,w,h]],"remove_boxes":[[x,y,w,h]],"extra_seeds":[[x,y]]}`, 원본 화소
   좌표입니다. 입력이 여러 개면 `{"files":{"이름.png":{...}}}`.
 - `--hole-threshold`(1~48), `--hole-min-px`: 갇힌 곳을 지우는 조건. `--despill strong`은 가장자리의 노랑·연두가 탁해질 수
-  있고, `off`는 색이 남아 보통 `chroma_fringe` 경고가 뜹니다.
+  있고, `off`는 색이 남습니다. 초록 배경 그림에 가장자리 초록 테가 보이면 `strong`을 써 보세요.
+- `key_leftover`(참고)는 진한 배경색이 불투명하게 남은 자리입니다(`items[].key_leftover.boxes`). 그림 색일 수 있으니 먼저 보고,
+  남은 배경이면 `--clean-gaps`(진한 키색 화소를 모두 바꿉니다), 연기·빛·그물이면 `--mask-override`의 `"unmix_boxes":[[x,y,w,h]]`를 씁니다. 둘 다 색은 추정값이고
+  선명한 초록·마젠타 그림이 비칠 수 있으니 사용자가 원할 때만 쓰고 결과를 `strip.png`로 확인하세요.
 - 알파 16 이상의 반투명은 그대로 둡니다. 15 이하뿐인 프레임은 빈 칸이 되고 `faint_frame_dropped`로 경고합니다.
-  초록·마젠타 배경 위의 반투명 이펙트는 되살릴 수 없으니 투명 PNG로 받으세요.
+  초록·마젠타 배경 위의 반투명 이펙트는 기본으로 불투명하게 남습니다. 투명 PNG로 받는 것이 정확합니다.
 
 ## 프레임, 아틀라스
 
@@ -77,7 +80,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 `--json`이면 stdout에는 JSON만 나옵니다(옵션 오류 포함). `status`, `items[]`, `warnings[]`를 읽으세요.
 
 `level: "note"`는 판정에 넣지 않은 참고입니다(`grid_guessed`, `directions_unnamed`, `stride_unjudged`, `edge_key_colour`, `downscaled`, `fade_unjudged`, `mark_on_small_image`, `holes_removed`, `holes_kept`, `soft_alpha_only`, `duplicate_unjudged`,
-`specks_removed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
+`specks_removed`, `key_leftover`, `background_unmixed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
 `soft_alpha_only`는 그 열에 알파 128 이상 화소가 없다는 뜻이고(사라지는 이펙트면 정상), `duplicate_unjudged`는 두 반투명
 프레임이 같은 그림인지 판정하지 못했다는 뜻입니다(통과가 아닙니다).
 JSON에는 `outputs[]`(쓴 파일)와 `items[].metrics`(`pack`은 최상위 `metrics`)도 있습니다.
@@ -93,3 +96,6 @@ pass여도 `stride_unjudged`가 있으면 왼발·오른발은 확인되지 않�
 
 `watermark_removed`는 눈에 보이는 별 마크만 뜻합니다. SynthID 같은 보이지 않는 표식은 남습니다.
 "워터마크가 없다"고 말하지 마세요. `--remove-mark`는 사용자가 원할 때만 씁니다.
+`watermark.known_from`이 `file_record`면 파일의 C2PA 기록(서명은 검증하지 않음)이 마크가 있다고 말한 것입니다.
+`mark_left_over`는 지운 자리에 별 모양이 남았을 수 있다는 뜻, `mark_recorded_not_found`는 기록에는 있는데 자리를 못 찾아
+지우지 않았다는 뜻입니다.

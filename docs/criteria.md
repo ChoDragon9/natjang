@@ -31,7 +31,7 @@
 | 7 | 실제 키색 추정(테두리 띠) | 값 미정 | 잠정 | 배경 (35,183,27), (8,162,24), (216,46,147), 모서리를 덮은 그림 | 구현(값은 선례) · test_background_kinds, test_art_over_the_corners |
 | 8 | 본색 보존 | 값 미정 | 잠정 | 초록 배경의 초록 망토, 마젠타 배경의 분홍 보석 | 일부 · test_green_costume_survives_green_screen, test_bright_green_costume_is_kept_and_reported. 키색에서 48 안쪽인 색은 지워지고, 가장자리 3px는 반투명해질 수 있음 |
 | 9 | 갇힌 배경 제거 | 값 미정 | 잠정 | 허리에 손 올린 팔 안쪽 | 구현 · test_enclosed_hole_is_removed |
-| 10 | 바깥 가장자리의 키색 잔류 | 1% 초과 시 WARN. 마젠타 압축 영상 1개에서 나온 값 | 선례 [S9][S10] | 디스필을 끈 결과 | 구현(자체 점검) · test_fringe_warns_when_despill_is_off. 디스필이 같은 화소를 고치므로 정상 동작에서는 0. 투명 입력은 note만 |
+| 10 | 바깥 가장자리의 키색 잔류 | 0.3.0부터 판정하지 않고 값(`chroma_fringe`)만 둠. 디스필이 같은 화소를 고쳐 보통의 시트에서는 늘 0이었음. 대신 61번. 투명 입력은 전처럼 1% 초과를 note로 알림 | 선례 [S9][S10] | 디스필을 끈 결과 | 구현 · test_fringe_is_listed_as_left_over_when_despill_is_off |
 | 44 | 투명 입력 속의 키색 | 키색이 많아도, 불투명 영역의 바깥 네 변이 모두 키색인 네모 판일 때만 지움(지우면 WARN `key_plate_removed`). 아니면 두고 WARN `key_colour_kept`. 테두리가 대부분 키색인데 투명한 곳이 있으면 지우고 WARN `key_cut_with_clear_pixels` | 요구(그림을 잃지 않는다), 키색 비율 12%는 선례(원래는 테두리 띠 비율, 여기서는 그림 전체에 적용) | 투명 배경의 초록·짙은 초록·분홍 원(테두리 선 있음/없음), 가장자리에 닿는 원, 테두리 선 있는 초록 네모, 판의 변을 넘는 그림 | 구현 · test_screen_coloured_art_on_transparency_is_not_erased, test_art_touching_the_edges_is_not_erased, test_outlined_green_box_is_art_not_a_screen, test_screen_plate_inside_a_clear_margin_is_cut_and_said, test_art_over_the_plate_edge_keeps_everything_until_told, test_screen_with_a_few_clear_pixels_is_still_keyed_and_said, test_hole_in_a_filled_tile_is_not_cut_silently |
 | 45 | 줄여서 내보냄 | 원본 칸이 출력 칸보다 크면 note(`downscaled`). 판정에 안 씀 | 요구(알림) | 512px 칸 시트 | 구현 · test_shrinking_is_said_and_does_not_decide |
 
@@ -110,6 +110,20 @@
 
 손실 WebP 품질 88(`pack` 기본)은 요청받은 값이며 출처가 없어 잠정입니다. 판정에 쓰지 않습니다.
 
+### 0.3.0에서 더한 것 (2026-12-26)
+
+아래 "16장"은 실제 제미나이 출력 16장(1248x832, 1152x864, 1344x756, 초록·마젠타 배경)이며 저장소에 넣지 않았습니다.
+잠정 값은 그 16장에서 정했고 다른 자료로 다시 확인하지 않았습니다.
+
+| # | 검사 | 기준과 결과 | 등급 | 일부러 틀린 예 | 구현 상태 |
+|---|---|---|---|---|---|
+| 59 | 별 마크 자리 | 1248x832·1152x864·1344x756은 48px, 여백 96. 주변을 찾지 않고 그 화소 그대로 | 실측 [S60] (출처 있는 문서 없음) | 몇 px 옮겨 잡는 탐색 | 구현 · test_record_gaps.py |
+| 60 | 파일 기록의 마크 | 해시가 맞는 C2PA 기록의 최신 항목에 "Added visible watermark"가 있고, 자리의 밝기가 별을 담을 수 있고, 별 윤곽이 있어 지우면 약해질 때만 점수와 상관없이 제거. 다른 알려진 자리에 더 뚜렷한 별(0.6 이상)이 있으면 그쪽. 횟수는 기록의 수(최대 4)까지, 밝기가 허용하는 것 중 별 모양이 가장 적게 남는 쪽. 서명은 검증하지 않음 | 형식 [S59], 횟수 상한 4와 남음 0.25는 선례 [S61], 밝기·윤곽 검사의 수치는 잠정 | 고친 파일, 해시 제외 구간을 늘린 기록, 해시 여러 개, 입력에만 적힌 마크, 별 없는 민무늬의 기록, 다른 자리의 별, 두 번 적혔지만 별은 하나 | 구현 · test_record_gaps.py |
+| 61 | 남은 배경색 | 알파 128 이상이고 키색 우세 80 초과인 곳을 상자·화소 수로 보고(`key_leftover`, note). 판정 안 함. 가장자리 1화소 경고(`chroma_fringe`)는 디스필 뒤 보통의 시트에서 걸리지 않아 없앰(값은 남김) | 잠정 | 연기, 좁은 틈, 깨끗한 시트 | 구현 · test_record_gaps.py |
+| 62 | 틈 정리 `--clean-gaps` | 키색 우세 80 초과 화소만 색차 매트로 반투명. 기본 끔 | 식은 [S62], 80은 잠정 | 지킬 상자 안의 그림, 막대 테두리 | 구현 · test_record_gaps.py |
+| 63 | 상자 반투명 `unmix_boxes` | 지정한 상자 안을 원본에서 다시 계산: 알파 = 1 - 화소의 키색 우세 / 배경의 우세. 한 배경으로는 원래 색을 확정할 수 없어 추정값 [S62] | 식은 [S62] | 상자 밖, 빈 배경, 이미지 밖 상자 | 구현 · test_record_gaps.py |
+| 64 | 지운 뒤 별 모양 | 상관이 0.25를 넘으면 WARN(`mark_left_over`) | 선례 [S61] | 겹친 별을 한 번만 지움 | 구현 · test_record_gaps.py |
+
 ## 만들기 전에 직접 잰 것 (합성 도형)
 
 표의 [M번호]가 가리키는 값입니다.
@@ -185,3 +199,7 @@
 - S56 https://natron.readthedocs.io/en/rb-2.5/plugins/net.sf.openfx.Despill.html
 - S57 https://docs.gl/es3/glGet (GL_MAX_TEXTURE_SIZE: "The value must be at least 2048")
 - S58 https://libgdx.com/wiki/tools/texture-packer (paddingX, paddingY 기본 2)
+- S59 https://c2pa.org/specifications/specifications/2.0/specs/C2PA_Specification.html (Content Credentials, data hash)
+- S60 natjang 실측: 실제 제미나이 출력 16장(저장소에 없음), 2026-12-26
+- S61 https://github.com/GargantuaX/gemini-watermark-remover/blob/main/src/core/multiPassRemoval.js
+- S62 https://www.alvyray.com/Papers/CG/blusig96.pdf (Smith, Blinn, "Blue Screen Matting", 1996. Vlahos 색차 매트)

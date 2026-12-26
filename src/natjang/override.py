@@ -10,7 +10,7 @@ import numpy as np
 
 from .report import NatjangError
 
-KEYS = {"protect_boxes": 4, "remove_boxes": 4, "extra_seeds": 2}  # name -> numbers per entry
+KEYS = {"protect_boxes": 4, "remove_boxes": 4, "extra_seeds": 2, "unmix_boxes": 4}  # name -> numbers per entry
 
 
 @dataclass
@@ -18,11 +18,12 @@ class Override:
     protect_boxes: list = field(default_factory=list)  # never made transparent or recoloured by keying
     remove_boxes: list = field(default_factory=list)   # alpha 0
     extra_seeds: list = field(default_factory=list)    # remove the region of similar colour around the point
+    unmix_boxes: list = field(default_factory=list)    # key mixed into art here becomes transparency
 
 
 def _bad(message: str) -> NatjangError:
     return NatjangError("bad_mask_override", f"--mask-override: {message}",
-                        '{"protect_boxes":[[x,y,폭,높이]], "remove_boxes":[...], "extra_seeds":[[x,y]]} 형식과 원본 화소 좌표를 확인하세요.')
+                        '{"protect_boxes":[[x,y,폭,높이]], "remove_boxes":[...], "extra_seeds":[[x,y]], "unmix_boxes":[...]} 형식과 원본 화소 좌표를 확인하세요.')
 
 
 def _entry(data, where: str) -> Override:

@@ -47,6 +47,9 @@ POCKET_MIN_AREA = Limit(16, "precedent", "agent-sprite-forge remove_enclosed_poc
 
 HOLES_LISTED = Limit(20, "provisional", "no source; only caps how many removed holes the JSON lists")
 
+# reported only: opaque pixels this far toward the key were listed and, on request, made see-through
+LEFTOVER_DOMINANCE = Limit(80.0, "provisional", "no source; set by looking at 16 real sheets")
+
 # quality gates (WARN)
 FRINGE_DOMINANCE = Limit(20.0, "precedent", "agent-sprite-forge key_ring_spill (S9, S10)")
 FRINGE_SHARE = Limit(0.01, "precedent", "agent-sprite-forge: outer edge ring 1% (S9, S10)")
@@ -65,6 +68,12 @@ POSE_BLOB_MIN = Limit(120, "precedent", "sprite-gen component seed area in px (S
 MARK_SCORE = Limit(0.35, "precedent", "GeminiWatermarkTool kDetectionThreshold (S25)")
 MARK_SNAP = Limit(0.60, "precedent", "GeminiWatermarkTool snap confidence; also gates --remove-mark (S25)")
 MARK_MIN_SIDE = Limit(168, "precedent", "smallest side in the Gemini size list kept by gemini-watermark-remover, 792x168 (S53)")
+MARK_PASSES = Limit(4, "precedent", "gemini-watermark-remover multiPassRemoval DEFAULT_MAX_PASSES (S61)")
+MARK_LEFT = Limit(0.25, "precedent", "gemini-watermark-remover multiPassRemoval DEFAULT_RESIDUAL_THRESHOLD (S61)")
+MARK_FLOOR_ALPHA = Limit(0.15, "provisional", "no source; which star pixels the brightness floor reads")
+MARK_FLOOR_SLACK = Limit(16.0, "provisional", "no source; grey levels of noise allowed under the floor, set on 16 sheets")
+MARK_FLOOR_SHARE = Limit(0.10, "provisional", "no source; on 16 sheets the true star count broke the floor on <=4% of pixels")
+MARK_EDGE_STEP = Limit(5.0, "provisional", "no source; grey step across the outline, >=8.6 for every star on 16 sheets")
 MARK_CANDIDATE = Limit(0.60, "provisional", "no source for a free search; listed as a candidate only")
 
 # output

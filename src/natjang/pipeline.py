@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from . import anchor, chroma, inputs, limits, manifest, override, pack, preview, qa, segment, watermark
+from . import anchor, chroma, inputs, limits, manifest, override, pack, preview, qa, record, segment, watermark
 from .report import NatjangError, finding, status_of
 
 DIRECTIONS_8 = ["S", "SW", "W", "NW", "N", "NE", "E", "SE"]
@@ -47,6 +47,7 @@ class Options:
     keyed_png: bool = False
     frames_png: bool = False
     max_bytes: int | None = None
+    clean_gaps: bool = False
 
 
 @dataclass
@@ -84,6 +85,8 @@ def _keying(rgba: np.ndarray, name: str, options: Options) -> chroma.Keying:
         chosen = options.overrides[name]
         keying.protect, keying.remove = override.masks(chosen, rgba)
         keying.seeds = chosen.extra_seeds
+        keying.unmix = override.box_mask(chosen.unmix_boxes, rgba.shape[:2])
+    keying.clean_gaps = options.clean_gaps
     return keying
 
 
@@ -115,27 +118,76 @@ def _hole_report(item: dict, cut: chroma.Cut) -> list[dict]:
     return findings
 
 
+def _see_through(item: dict, source: np.ndarray, keyed: np.ndarray, background: chroma.Background,
+                 keying: chroma.Keying, mark_mask: np.ndarray | None, by_seed: np.ndarray | None) -> list[dict]:
+    """Both opt-in: turn key that is mixed into the art back into transparency. Changes keyed in place."""
+    if keying.unmix is None and not keying.clean_gaps:
+        return []
+    boxes, gaps = chroma.see_through(source, keyed, background, keying, mark_mask, by_seed)
+    item["see_through"] = {"box_px": boxes, "gap_px": gaps}
+    if not boxes and not gaps:
+        return []
+    return [finding("background_unmixed",
+                    f"배경색이 섞인 화소를 반투명으로 바꿨습니다: 지정한 상자 {boxes}화소, 틈 {gaps}화소.", level="note",
+                    value=item["see_through"],
+                    next_action="색은 추정값입니다. strip.png에서 그림의 초록·마젠타가 비치지 않는지 확인하세요.")]
+
+
+def _left_behind(item: dict, keyed: np.ndarray, kind: str, protect: np.ndarray | None,
+                 mark_mask: np.ndarray | None) -> list[dict]:
+    """Say where strong key colour is still opaque. It may be art, so there is no verdict."""
+    ignore = np.zeros(keyed.shape[:2], bool)
+    for mask in (protect, mark_mask):
+        if mask is not None:
+            ignore |= mask
+    most = int(limits.HOLES_LISTED.value)
+    total, count, spots = chroma.left_over(keyed, kind, ignore, most)
+    if not total:
+        return []
+    item["key_leftover"] = {"pixels": total, "count": count, "boxes": spots}
+    listed = f", 목록에는 큰 것부터 {most}곳만 있음" if count > most else ""
+    return [finding(
+        "key_leftover", f"배경색이 진하게 남은 화소가 있습니다: {count}곳({total}화소){listed}. 그림 색일 수도 있어 판정하지 않습니다.",
+        level="note", value={"pixels": total, "count": count}, limit=limits.LEFTOVER_DOMINANCE,
+        next_action="items[].key_leftover.boxes 자리를 확인하세요. 남은 배경이면 --clean-gaps, 연기·빛이면 "
+                    "--mask-override 의 unmix_boxes 를 쓰세요.")]
+
+
 def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, source_format: str,
-               keying: chroma.Keying | None = None):
-    """Return (cut sheet, mark info, footprint, findings)."""
+               keying: chroma.Keying | None = None, noted: record.Record | None = None):
+    """Return (cut sheet, mark info, footprint, findings). noted is the file's own record, if it has
+    one that still matches the file and says a visible mark was added."""
+    spot = watermark.measured(rgba) if noted else None
     mark = watermark.find(rgba)
-    keyed = chroma.cut(rgba, background, keying)
+    # the file says there is a star and the size says where; the pixels must agree, and no other
+    # reported spot may show one more clearly
+    told = spot is not None and watermark.comes_off(rgba, spot) and not (
+        mark is not None and mark.box != spot.box and mark.score >= limits.MARK_SNAP.value and mark.score > spot.score)
+    if told:
+        mark = spot
     short_side = min(rgba.shape[:2])
     small = short_side < limits.MARK_MIN_SIDE.value  # no listed Gemini output is this small
     if mark is None or small:
+        keyed = chroma.cut(rgba, background, keying)
+        lost = [finding("mark_recorded_not_found",
+                        "파일 기록에는 보이는 마크를 넣었다고 되어 있지만 그 자리를 찾지 못했습니다. 지우지 않았습니다.",
+                        value={"marks_in_record": noted.marks},
+                        next_action="오른쪽 아래를 눈으로 확인하세요.")] if noted and not small else []
         other = mark or watermark.find_elsewhere(rgba)
         if other is None:
-            return keyed, None, None, []
+            return keyed, None, None, lost, rgba
         candidate = {"box": other.box, "score": round(other.score, 3),
                      "note": "작은 그림이라 판정하지 않은 후보" if small else "출처 있는 문턱이 없어 판정하지 않은 후보"}
         notes = [finding("mark_on_small_image",
                          f"짧은 변이 {short_side}px인 그림에서 별 모양이 보였지만 판정하지 않았고 지우지도 않았습니다.",
                          level="note", value=candidate, limit=limits.MARK_MIN_SIDE,
                          next_action="잘라낸 조각이라면 원본 전체를 검수하세요.")] if mark else []
-        return keyed, candidate, None, notes
+        return keyed, candidate, None, lost + notes, rgba
     mask = watermark.footprint(mark, rgba.shape[:2])
-    restored = watermark.unblend(rgba, mark)
-    uncertain = remove and mark.score < limits.MARK_SNAP.value  # removing a false match damages art
+    restored, passes = watermark.remove(rgba, mark, noted.marks if told else 1)
+    # removing a false match damages art, unless the file itself says the star is there
+    uncertain = remove and not told and (mark.score < limits.MARK_SNAP.value
+                                         or watermark.at_measured(rgba, mark) and not watermark.comes_off(rgba, mark))
     remove = remove and not uncertain
     keyed_restored = chroma.cut(restored, background, keying)
     art = segment.art_mask(keyed_restored.rgba)
@@ -145,16 +197,24 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
     reaching = np.unique(labels[art & ~grown])
     overlap = int((np.isin(labels, reaching[reaching > 0]) & mask).sum())
     info = {"box": mark.box, "score": round(mark.score, 3), "profile": mark.profile,
-            "at_expected_position": mark.expected_position, "overlaps_art_px": overlap, "removed": remove}
+            "at_expected_position": mark.expected_position, "overlaps_art_px": overlap, "removed": remove,
+            "known_from": "file_record" if told else "picture"}
+    if remove:
+        info["passes"] = passes
     findings = [finding(
         "gemini_mark_removed" if remove else "gemini_mark",
         "보이는 별 마크를 역계산으로 지웠습니다. strip.png에서 그 자리를 확인하세요." if remove
+        else "보이는 별 마크가 있다고 파일에 기록되어 있습니다. 그대로 두었습니다." if told
         else "보이는 별 마크로 보이는 것이 있습니다. 그대로 두었습니다.",
         value=info, limit=limits.MARK_SCORE,
         next_action="" if remove else "원본이 손대지 않은 파일이면 process --remove-mark 를 쓰세요.")]
     if uncertain:
         findings.append(finding("mark_uncertain", "별 마크인지 확실하지 않아 지우지 않았습니다.",
                                 value=round(mark.score, 3), limit=limits.MARK_SNAP,
+                                next_action="strip.png에서 그 자리를 확인하세요."))
+    if remove and (left := watermark.left_over(restored, mark)) > limits.MARK_LEFT.value:
+        findings.append(finding("mark_left_over", "지운 자리에 별 모양이 남았을 수 있습니다.",
+                                value=round(left, 3), limit=limits.MARK_LEFT,
                                 next_action="strip.png에서 그 자리를 확인하세요."))
     if overlap:
         findings.append(finding("mark_overlaps_art", "별 마크가 그림과 겹칩니다. 눈으로 확인해야 합니다.",
@@ -166,7 +226,11 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
     if remove:
         keyed = keyed_restored
         footprint = None
-    return keyed, info, footprint, findings
+        source = restored
+    else:
+        keyed = chroma.cut(rgba, background, keying)
+        source = rgba
+    return keyed, info, footprint, findings, source
 
 
 def analyse(source: inputs.Source, options: Options) -> Sheet:
@@ -207,10 +271,19 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
             limit=limits.KEY_MIN_SHARE, next_action="그 판이 그림이면 --key transparent 를 주세요."))
 
     keying = _keying(loaded.rgba, loaded.name, options)
-    cut, mark, mark_mask, mark_findings = _watermark(
-        loaded.rgba, background, options.remove_mark, loaded.info["format"], keying)
+    noted = record.read(source.data)
+    if noted and not (noted.intact and noted.marks and not loaded.info["converted"]):
+        noted = None  # an edited or converted file: its record no longer describes these pixels
+    cut, mark, mark_mask, mark_findings, restored = _watermark(
+        loaded.rgba, background, options.remove_mark, loaded.info["format"], keying, noted)
     keyed = cut.rgba
     findings += mark_findings + _hole_report(item, cut)
+    if background.kind in chroma.KEYS:
+        findings += _see_through(item, restored, keyed, background, keying, mark_mask, cut.by_seed)
+    elif keying.clean_gaps or keying.unmix is not None and keying.unmix.any():
+        findings.append(finding("unmix_not_applied",
+                                "배경이 초록·마젠타가 아니어서 --clean-gaps 와 unmix_boxes 를 적용하지 않았습니다.", level="note",
+                                next_action="투명 배경 입력에는 이 옵션을 빼세요."))
     if loaded.name in options.overrides:
         item["mask_override"] = {"protected_px": int(keying.protect.sum()), "removed_px": int(keying.remove.sum()),
                                  "seeded_px": cut.seeded}
@@ -297,18 +370,15 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
                                     next_action="잘린 부분이 없는지 원본을 확인하세요."))
 
     if background.kind in chroma.KEYS:
-        fringe = chroma.fringe_share(keyed, background.kind, keying.protect)
-        item["chroma_fringe"] = round(fringe, 5)
-        if fringe > limits.FRINGE_SHARE.value:
-            findings.append(finding("chroma_fringe", "가장자리에 배경색이 남아 있습니다.", value=round(fringe, 5),
-                                    limit=limits.FRINGE_SHARE, next_action="strip.png 가장자리를 확인하세요."))
+        item["chroma_fringe"] = round(chroma.fringe_share(keyed, background.kind, keying.protect), 5)
+        findings += _left_behind(item, keyed, background.kind, keying.protect, mark_mask)
         material = chroma.key_like_material(keyed, background.kind, keying.protect)
         if material > limits.KEY_MATERIAL_SHARE.value:
             findings.append(finding(
-                "key_coloured_art", "그림 안에 배경색과 비슷한 색이 있습니다. 일부가 지워졌을 수 있습니다.",
+                "key_coloured_art", "그림 안에 배경색과 비슷한 색이 있습니다. 배경이 남았거나 그림이 지워졌을 수 있습니다.",
                 value=round(material, 4),
                 limit=limits.KEY_MATERIAL_SHARE,
-                next_action="strip.png에서 빠진 곳이 없는지 확인하고, 배경색을 바꿔 생성하세요."))
+                next_action="strip.png에서 남은 배경과 빠진 곳을 확인하고, 필요하면 배경색을 바꿔 생성하세요."))
 
     elif background.kind == "transparent":
         halo = max(chroma.fringe_share(keyed, kind) for kind in chroma.KEYS)
@@ -441,6 +511,7 @@ def metrics(item: dict) -> dict:
     return {"key_color": item.get("chroma"), "key_estimate": item.get("key_estimate"),
             "holes_removed": holes.get("count"), "holes_removed_px": holes.get("pixels"),
             "chroma_fringe": item.get("chroma_fringe"),
+            "key_leftover_px": (item.get("key_leftover") or {}).get("pixels", 0 if item.get("chroma_fringe") is not None else None),
             "alpha0_rgb_nonzero": item.get("webp", {}).get("alpha0_rgb_nonzero"),
             "watermark_detected": item.get("watermark") is not None,
             "watermark_removed": item.get("watermark_removed", False)}

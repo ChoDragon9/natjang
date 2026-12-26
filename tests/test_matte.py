@@ -74,7 +74,7 @@ def test_faint_haze_does_not_join_cells():
     assert len(frames) == 4 and not findings
 
 
-def test_fringe_warns_when_despill_is_off(run, monkeypatch):
+def test_fringe_is_listed_as_left_over_when_despill_is_off(run, monkeypatch):
     cells = []
     for cell in synth.walk_cycle():
         a = np.array(cell)
@@ -86,7 +86,7 @@ def test_fringe_warns_when_despill_is_off(run, monkeypatch):
     assert run(image).item["chroma_fringe"] == 0
     monkeypatch.setattr(limits, "DESPILL_MARGIN", limits.Limit(255, "precedent", "test: despill off"))
     result = run(image)
-    assert "chroma_fringe" in result.codes and result.code == 3
+    assert result.item["chroma_fringe"] > 0.01 and "key_leftover" in result.codes
 
 
 def test_lossless_output_keeps_transparent_rgb_zero(run, good):
