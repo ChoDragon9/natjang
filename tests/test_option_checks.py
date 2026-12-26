@@ -3,6 +3,7 @@
 import pytest
 
 import synth
+from natjang.atlas_preview import _label
 
 
 def sheet(background=synth.GREEN):
@@ -58,3 +59,10 @@ def test_parts_still_refuse_anchor_x(run):
 def test_mark_at_that_removes_nothing_is_not_a_pass(run, where):
     result = run(sheet(), "--grid", "4x4", "--mark-at", where)
     assert "mark_at_empty" in result.codes and result.code == 3
+
+
+def test_zoom_label_keeps_the_end_of_a_long_name():
+    one = _label("12 edge ", "characters/villager/walk_down/frame_01", 36)
+    two = _label("12 edge ", "characters/villager/walk_down/frame_02", 36)
+    assert len(one) <= 36 and one != two and one.endswith("frame_01")
+    assert _label("1 edge ", "hero", 36) == "1 edge hero"

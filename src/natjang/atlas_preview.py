@@ -42,6 +42,14 @@ def _text(draw: ImageDraw.ImageDraw, at, text: str) -> None:
     draw.text(at, text.encode("ascii", "replace").decode(), fill=(255, 255, 255), stroke_width=1, stroke_fill=(0, 0, 0))
 
 
+def _label(head: str, name: str, room: int) -> str:
+    """One line over a tile. A long name keeps its end: that is where frames of one set differ."""
+    if len(head) + len(name) <= room:
+        return head + name
+    keep = max(0, room - len(head) - 3)
+    return head + "..." + (name[-keep:] if keep else "")
+
+
 def _png(image: Image.Image) -> bytes:
     buffer = io.BytesIO()
     image.save(buffer, "PNG")
@@ -198,7 +206,7 @@ def zoom_picture(pages, sprites: dict, bg: str, every: bool = False) -> tuple[by
             ImageDraw.Draw(big).rectangle([(x - x0) * zoom - 1, (y - y0) * zoom - 1, (x - x0 + w) * zoom,
                                            (y - y0 + h) * zoom], outline=MARKED)
         sheet.paste(big, (left, top))
-        _text(draw, (left, top - LABEL + 1), f"{i + 1} {c['why']} {c['sprite']}"[:side // 7])
+        _text(draw, (left, top - LABEL + 1), _label(f"{i + 1} {c['why']} ", c["sprite"], side // 7))
         entry = {"number": i + 1, "why": c["why"], "sprite": c["sprite"],
                  "crop": [x0, y0, int(crop.shape[1]), int(crop.shape[0])]}
         listed.append({**entry, "region": c["box"]} if "box" in c else entry)
