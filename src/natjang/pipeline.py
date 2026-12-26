@@ -250,8 +250,78 @@ def _too_dark_to_be(rgba: np.ndarray, mark: watermark.Mark) -> bool:
 def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, source_format: str,
                keying: chroma.Keying | None = None, noted: record.Record | None = None, trust: bool = False,
                at: tuple[int, int, int] | None = None, untouched_format: bool = False):
-    """Return (cut sheet, mark info, footprint, findings). noted is the file's own record, if it has
-    one that still matches the file and says a visible mark was added."""
+    """The star at a listed spot, unless it was moved or cut off with its cell: then where it now is.
+    Returns what _listed_mark returns."""
+    key = background.key if background.kind in chroma.KEYS else None
+    # a file's own record and the user's own place say where the star is: no search then
+    moved = None if noted is not None or at is not None else watermark.find_moved(rgba, key)
+    if moved is None:
+        return _listed_mark(rgba, background, remove, source_format, keying, noted, trust, at, untouched_format)
+    margin = watermark.MEASURED_SPOTS[rgba.shape[1], rgba.shape[0]]
+    by = [moved.x - (rgba.shape[1] - margin - 48), moved.y - (rgba.shape[0] - margin - 48)]
+    # taking it off needs the user's word that this is a Gemini output, moved cells or not. A clear star
+    # that lifts off the measured spot itself outranks a find elsewhere: background hides it from the search
+    spot = watermark.measured(rgba)
+    clear = max(abs(by[0]), abs(by[1])) > 2 and spot is not None and spot.score >= limits.MARK_SNAP.value \
+        and watermark.comes_off(rgba, spot)
+    if trust and not clear and (by != [0, 0] or watermark.clipped(rgba, moved, key)):
+        return _moved_mark(rgba, background, moved, by, key, True, source_format, keying)
+    result = _listed_mark(rgba, background, remove, source_format, keying, noted, trust, at, untouched_format)
+    info, findings = result[1], result[3]
+    said = (info or {}).get("removed") or any(
+        f["level"] != "note" and f["code"].startswith(("gemini_mark", "mark_uncertain"))
+        and (by == [0, 0] or _same_star(f.get("value", {}).get("box", moved.box) if isinstance(f.get("value"), dict)
+                                        else moved.box, moved.box)) for f in findings)
+    if said or clear:  # a star that shows this clearly is never passed without a word
+        return result
+    if trust:
+        return _moved_mark(rgba, background, moved, by, key, True, source_format, keying)
+    seen = _moved_mark(rgba, background, moved, by, key, False, source_format, keying)
+    return result[0], seen[1], result[2] if result[2] is not None else seen[2], findings + seen[3], result[4]
+
+
+def _moved_mark(rgba: np.ndarray, background: chroma.Background, mark: watermark.Mark, by: list[int],
+                key: np.ndarray | None, remove: bool, source_format: str, keying: chroma.Keying | None):
+    """Report, or take off, a star found by its outline (find_moved). Same returns as _listed_mark."""
+    mask = watermark.footprint(mark, rgba.shape[:2])
+    restored, passes = rgba, 0
+    if remove:
+        restored, passes = watermark.unblend_art(rgba, mark, key), 1
+        # an output made from an output carries two: take another only while one could be there
+        while passes < int(limits.MARK_PASSES.value):
+            if not (watermark.carries(restored, mark) and watermark.comes_off(restored, mark)):
+                break
+            restored, passes = watermark.unblend_art(restored, mark, key), passes + 1
+    cut = chroma.cut(restored, background, keying)
+    art = segment.art_mask(chroma.cut(rgba, background, keying).rgba if not remove else cut.rgba)
+    grown = ndimage.binary_dilation(mask, structure=chroma.EIGHT, iterations=2)
+    labels, _ = ndimage.label(art, structure=chroma.EIGHT)
+    reaching = np.unique(labels[art & ~grown])
+    overlap = int((np.isin(labels, reaching[reaching > 0]) & mask).sum())
+    info = {"box": mark.box, "score": round(mark.score, 3), "profile": mark.profile, "at_expected_position": False,
+            "overlaps_art_px": overlap, "removed": remove, "known_from": "outline_search", "moved_by": by,
+            "too_dark_share": None}
+    if remove:
+        info["passes"], info["checked"] = passes, False
+    where = f"원래 자리에서 가로 {by[0]}px, 세로 {by[1]}px 옮겨진 곳" if by != [0, 0] else "원래 자리(배경은 다시 칠해짐)"
+    findings = [finding(
+        "gemini_mark_removed" if remove else "gemini_mark",
+        f"별 마크가 {where}에 있어 거기서 지웠습니다. strip.png에서 그 자리를 확인하세요." if remove
+        else f"별 마크가 {where}에 보입니다. 그대로 두었습니다.",
+        value=info, limit=limits.MARK_MOVED_SHARE,
+        next_action="strip.png에서 그 자리를 확인하세요." if remove
+        else "제미나이 출력이 맞으면 process --trust-mark-spot 으로 지웁니다.")]
+    if remove and source_format == "JPEG":
+        findings.append(finding("mark_restore_approximate", "JPEG 원본이라 별 마크 복원이 정확하지 않습니다.",
+                                next_action="가능하면 PNG 원본을 쓰세요."))
+    return cut, info, None if remove else mask, findings, restored
+
+
+def _listed_mark(rgba: np.ndarray, background: chroma.Background, remove: bool, source_format: str,
+                 keying: chroma.Keying | None, noted: record.Record | None, trust: bool,
+                 at: tuple[int, int, int] | None, untouched_format: bool):
+    """Return (cut sheet, mark info, footprint, findings, pixels the cut was made from). noted is the
+    file's own record, if it has one that still matches the file and says a visible mark was added."""
     spot = watermark.measured(rgba)
     mark = watermark.find(rgba)
     # where the size says a star goes, is there an outline that lifts off, and no other reported spot

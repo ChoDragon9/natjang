@@ -4,6 +4,7 @@ grade:
   "firm"        official documentation, standard or definition. May fail a sheet.
   "precedent"   one project's default. WARN only.
   "requirement" behaviour fixed by the design; no threshold number.
+  "measured"    natjang's own measurement, on the samples named in the source. WARN only.
   "provisional" no source for the number. Reported, never decides pass/warn/fail.
 
 docs/criteria.md holds the full source list (S1, S2, ...).
@@ -84,6 +85,16 @@ MARK_LEFT = Limit(0.25, "precedent", "gemini-watermark-remover multiPassRemoval 
 MARK_FLOOR_ALPHA = Limit(0.15, "provisional", "no source; which star pixels the brightness floor reads")
 MARK_FLOOR_SLACK = Limit(16.0, "provisional", "no source; grey levels of noise allowed under the floor, set on 16 sheets")
 MARK_FLOOR_SHARE = Limit(0.10, "provisional", "no source; on 16 sheets the true star count broke the floor on <=4% of pixels")
+MARK_MOVED_REACH = Limit(32, "provisional", "no source; 36 sheets moved 18 px at most, and 64 px let art pass for a star")
+MARK_MOVED_DUG = Limit(-0.3, "measured", "taking a star off must not leave this much dark outline; real ones -0.24 or more [S72]")
+MARK_MOVED_COVER = Limit(0.4, "measured", "below this share of the outline on art, peaks were not reliable [S72]")
+MARK_MOVED_SHARE = Limit(0.2, "measured", "star-like outline share; 36 moved or cut stars were 0.237 or more [S72]")
+MARK_MOVED_RATIO = Limit(0.6, "measured", "second-best spot over best; the same 36 were 0.57 or less [S72]")
+MARK_MOVED_WEAK = Limit(0.3, "measured", "below this share the second spot must be clearly behind; chance peaks reached 0.25 [S72]")
+MARK_MOVED_WEAK_RATIO = Limit(0.45, "measured", "for a weak peak: chance ones were 0.54 or more, real ones 0.41 or less [S72]")
+MARK_SPOT_TIE = Limit(1.02, "measured", "edges left at the spot over the calmest: 1.001 on an original, 1.049 or more on stars 1-2 px off [S72]")
+MARK_RING_STEP = Limit(16, "provisional", "no source; only smooths the thin ring a removal leaves")
+MARK_RING_FLAT = Limit(8, "provisional", "no source; the ring is smoothed only where its neighbours are this even")
 MARK_EDGE_STEP = Limit(5.0, "provisional", "no source; grey step across the outline, >=8.6 for every star on 16 sheets")
 MARK_CANDIDATE = Limit(0.60, "provisional", "no source for a free search; listed as a candidate only")
 # the colour-weighted match (S66) has no published cut-off: the grey snap value, checked on real sheets

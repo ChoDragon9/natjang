@@ -137,6 +137,15 @@ def test_recorded_mark_is_removed_as_often_as_it_was_added(run, times):
     assert not removed_patch(result)[..., 3].any()  # nothing of the star is left on the backdrop
 
 
+def test_a_recorded_mark_is_not_searched_for(run, monkeypatch):
+    def never(*_):
+        raise AssertionError("searched")
+
+    monkeypatch.setattr(watermark, "find_moved", never)
+    result = run(signed(starred()[0], 1), *ARGS, "--remove-mark")
+    assert result.item["watermark"]["known_from"] == "file_record" and result.item["watermark"]["removed"]
+
+
 @pytest.mark.parametrize("under", [None, "busy"])
 def test_a_record_of_two_takes_one_off_when_only_one_star_is_there(run, under):
     """Wrong example: an input's star that the new output redrew away."""

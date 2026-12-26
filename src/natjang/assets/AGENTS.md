@@ -94,8 +94,10 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 - `mark_too_dark`(참고)는 별 마크 경고 자리가 별이 있기에는 어둡고 걷어 낼 윤곽도 없다는 뜻입니다. 그림을 잘못 본 것일 가능성이 크니 그 자리를
   사용자에게 보여 주세요. 이런 자리는 `--remove-mark`로도 지우지 않습니다.
 - `mark_possible`(참고)은 별이 놓이는 자리에 약한 윤곽이 있다는 뜻입니다. 그 자리를 확대해 사용자에게 보여 주세요.
-- `--trust-mark-spot`은 사용자가 "손대지 않은 제미나이 원본"이라고 말했을 때만 씁니다. 1248x832·1152x864·1344x756에서
+- `--trust-mark-spot`은 사용자가 "손대지 않은 제미나이 원본"(또는 그 칸을 옮겨 맞춘 시트)이라고 말했을 때만 씁니다. 1248x832·1152x864·1344x756에서
   그 자리의 별을 점수와 무관하게 지웁니다. 별이 없는 파일에 주면 드물게 어두운 자국이 생깁니다.
+- `value.known_from`이 `outline_search`인 `gemini_mark`·`gemini_mark_removed`는 별이 원래 자리에서 `moved_by`만큼 옮겨진 곳에
+  있다는 뜻입니다. 지웠어도 strip.png에서 그 자리를 확인하세요.
 - 색까지 봐서 찾은 `mark_possible`(밝은 바탕의 별)은 `next_action`의 `--mark-at` 값을 씁니다. 먼저 그 자리를 확대해
   사용자에게 별인지 확인받으세요.
 - 줄이거나 잘라 낸 그림에서 별이 눈에 보이면 `--mark-at X,Y,크기`를 씁니다. 옅은 빛·반짝이 그림에는 쓰지 마세요.

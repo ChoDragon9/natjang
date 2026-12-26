@@ -35,8 +35,8 @@ def finding(code: str, message: str, *, level: str = "warn", file: str | None = 
     if limit is not None:
         if limit.grade == "provisional" and level not in ("error", "note"):
             raise AssertionError(f"provisional limit cannot decide a verdict: {code}")
-        if limit.grade == "precedent" and level == "fail":
-            raise AssertionError(f"precedent limit can only warn: {code}")
+        if limit.grade in ("precedent", "measured") and level == "fail":
+            raise AssertionError(f"{limit.grade} limit can only warn: {code}")
     item = {"code": code, "level": level, "message": message}
     if file is not None:
         item["file"] = file

@@ -422,6 +422,169 @@ def find_elsewhere(rgba: np.ndarray) -> Mark | None:
     return best
 
 
+# the moved-star measure: outline pixels of the alpha map, the step each colour must make there as a
+# multiple of what a white overlay would make, and the colour headroom a channel needs to be asked
+_OUTLINE = 0.025
+_STEP_SHARE = (0.5, 1.6)
+_HEADROOM = 30.0
+
+
+def _art(rgba: np.ndarray, key: np.ndarray | None) -> np.ndarray:
+    """Pixels that can still hold a star: opaque, and not the key colour a cut background was filled with."""
+    art = rgba[..., 3] >= limits.OPAQUE_ALPHA.value
+    if key is None:
+        return art
+    return art & (np.linalg.norm(rgba[..., :3].astype(np.float32) - key, axis=2) > limits.KEY_TOLERANCE.value)
+
+
+def _outline_share(rgba: np.ndarray, key: np.ndarray | None, x0: int, y0: int,
+                   reach: int) -> tuple[np.ndarray, np.ndarray]:
+    """For every place within reach of (x0, y0): the share of a 48 px star's outline on art where all
+    colours step up as a white overlay would make them, less the share doing the opposite, and the
+    share of the outline that is on art."""
+    edge = 2
+    left, top = x0 - reach - edge, y0 - reach - edge
+    window = rgba[top:y0 + 48 + reach + edge, left:x0 + 48 + reach + edge]
+    art = ndimage.binary_erosion(_art(window, key))
+    rgb = window[..., :3].astype(np.float32)
+    slopes = [np.gradient(rgb[..., c]) for c in range(3)]
+    alpha = alpha_map("v2", 48)
+    ay, ax = np.gradient(alpha)
+    outline = np.argwhere(np.hypot(ax, ay) > _OUTLINE)
+    side = 2 * reach + 1
+    seen = np.zeros((side, side), np.int32)
+    balance = np.zeros((side, side), np.int32)
+    low, high = _STEP_SHARE
+    for j, i in outline:
+        at = np.s_[j + edge:j + edge + side, i + edge:i + edge + side]
+        a, tx, ty = alpha[j, i], ax[j, i], ay[j, i]
+        up = np.ones((side, side), bool)
+        down = np.ones((side, side), bool)
+        asked = np.zeros((side, side), bool)
+        for c in range(3):
+            headroom = 255.0 - np.clip((rgb[..., c][at] - 255.0 * a) / (1.0 - a), 0.0, 255.0)
+            on = headroom > _HEADROOM
+            step = slopes[c][1][at] * tx + slopes[c][0][at] * ty
+            unit = (tx * tx + ty * ty) * np.maximum(headroom, _HEADROOM)
+            up &= ~on | ((step > low * unit) & (step < high * unit))
+            down &= ~on | ((step < -low * unit) & (step > -high * unit))
+            asked |= on
+        visible = art[at] & asked
+        seen += visible
+        balance += up & visible
+        balance -= down & visible
+    return balance / np.maximum(seen, 1), seen / len(outline)
+
+
+def _settle(rgba: np.ndarray, found: Mark, spot: Mark) -> Mark:
+    """The place within a pixel of the found one (or the measured spot, when that close) from which
+    taking the star off leaves the fewest edges: two stars on one place can read a pixel off."""
+    height, width = rgba.shape[:2]
+    places = [found] + [Mark(found.x + dx, found.y + dy, 48, "v2", found.score, False)
+                        for dy in (-1, 0, 1) for dx in (-1, 0, 1) if dx or dy]
+    places = [m for m in places if 0 <= m.x <= width - 48 and 0 <= m.y <= height - 48]
+    if max(abs(found.x - spot.x), abs(found.y - spot.y)) <= 2:
+        places = [spot] + [m for m in places if m.box != spot.box]
+    pad = 3
+    left, top = max(min(m.x for m in places) - pad, 0), max(min(m.y for m in places) - pad, 0)
+    crop = rgba[top:max(m.y for m in places) + 48 + pad, left:max(m.x for m in places) + 48 + pad]
+
+    # only along the outlines the candidates have, where a right removal leaves nothing
+    ay, ax = np.gradient(alpha_map("v2", 48))
+    outline = ndimage.binary_dilation(np.hypot(ax, ay) > _OUTLINE)
+    band = np.zeros(crop.shape[:2], bool)
+    for m in places:
+        band[m.y - top:m.y - top + 48, m.x - left:m.x - left + 48] |= outline
+
+    def edges(mark: Mark) -> float:
+        out = unblend(crop, Mark(mark.x - left, mark.y - top, 48, "v2", 0.0, False))
+        dy, dx = np.gradient(out[..., :3].astype(np.float32), axis=(0, 1))
+        # capped, so that the art's own strong lines do not decide
+        return float(np.minimum(np.hypot(dx, dy), 30.0)[band].sum())
+
+    calmest = min(places, key=edges)
+    # the measured spot keeps a near tie: a star really a pixel off leaves clearly more edges there
+    if places[0].box == spot.box and edges(spot) <= edges(calmest) * limits.MARK_SPOT_TIE.value:
+        return spot
+    return calmest
+
+
+def find_moved(rgba: np.ndarray, key: np.ndarray | None) -> Mark | None:
+    """A 48 px star that was carried away from its measured spot, or partly cut off, when the cells
+    of a finished sheet were keyed again and lined up (S72). Looked for only on a measured size.
+
+    Template matching fails here: the figure's own outlines outweigh the star. A white overlay has a
+    property the art lacks. At each pixel of its outline, every colour steps up by the outline's alpha
+    step times that colour's distance from white. The score is the share of outline pixels on art
+    where all colours do so, less the share doing the opposite."""
+    height, width = rgba.shape[:2]
+    margin = MEASURED_SPOTS.get((width, height))
+    if margin is None:
+        return None
+    reach = int(limits.MARK_MOVED_REACH.value)
+    x0, y0 = width - margin - 48, height - margin - 48
+    share, cover = _outline_share(rgba, key, x0, y0, reach)
+    share = np.where(cover >= limits.MARK_MOVED_COVER.value, share, -1.0)
+    y, x = np.unravel_index(int(np.argmax(share)), share.shape)
+    best = float(share[y, x])
+    if best < limits.MARK_MOVED_SHARE.value:
+        return None
+    others = share.copy()
+    others[max(y - 6, 0):y + 7, max(x - 6, 0):x + 7] = -1.0
+    most = limits.MARK_MOVED_RATIO if best >= limits.MARK_MOVED_WEAK.value else limits.MARK_MOVED_WEAK_RATIO
+    if float(others.max()) > most.value * best:  # as good a match elsewhere: chance
+        return None
+    spot = Mark(x0, y0, 48, "v2", best, True)
+    mark = _settle(rgba, Mark(int(x0 + x - reach), int(y0 + y - reach), 48, "v2", best, False), spot)
+    # a drawn sparkle of another size or strength fits the outline but not the whole blend: art under
+    # a star is never darker than the star's own white, and taking it off leaves no dark outline
+    alpha = alpha_map("v2", 48)
+    box = np.s_[mark.y:mark.y + 48, mark.x:mark.x + 48]
+    inside = _art(rgba[box], key) & (alpha > limits.MARK_FLOOR_ALPHA.value)
+    dark = rgba[box][..., :3].min(axis=2) < alpha * 255.0 - limits.MARK_FLOOR_SLACK.value
+    if inside.any() and float(dark[inside].mean()) > limits.MARK_FLOOR_SHARE.value:
+        return None
+    dug, _ = _outline_share(unblend_art(rgba, mark, key), key, mark.x, mark.y, 0)
+    if float(dug[0, 0]) < limits.MARK_MOVED_DUG.value:
+        return None
+    return mark
+
+
+def clipped(rgba: np.ndarray, mark: Mark, key: np.ndarray | None) -> bool:
+    """Whether the key colour sits untinted where the star would have tinted it: the background under
+    this star was filled in again after the star was added."""
+    if key is None:
+        return False
+    box = rgba[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size]
+    flat = np.linalg.norm(box[..., :3].astype(np.float32) - key, axis=2) <= 1.0
+    return int((flat & (alpha_map(mark.profile, mark.size) > limits.MARK_FLOOR_ALPHA.value)).sum()) >= 20
+
+
+def unblend_art(rgba: np.ndarray, mark: Mark, key: np.ndarray | None) -> np.ndarray:
+    """Undo the blend on the art only, leaving a refilled background as it is, then even out the thin
+    ring along the star's outline where it differs only a little from the pixels beside it."""
+    box = np.s_[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size]
+    art = rgba[box][..., 3] >= limits.OPAQUE_ALPHA.value
+    if key is not None:
+        art &= np.linalg.norm(rgba[box][..., :3].astype(np.float32) - key, axis=2) > 6.0
+    out = rgba.copy()
+    out[box][art] = unblend(rgba, mark)[box][art]
+    alpha = alpha_map(mark.profile, mark.size)
+    ty, tx = np.gradient(alpha)
+    ring = ndimage.binary_dilation(np.hypot(tx, ty) > 0.03)
+    before = np.pad(out[box][..., :3].astype(np.float32), ((2, 2), (2, 2), (0, 0)))
+    usable = np.pad(art & ~ring, 2)
+    for j, i in np.argwhere(ring & art):
+        near = before[j:j + 5, i:i + 5][usable[j:j + 5, i:i + 5]]
+        if len(near) < 4:
+            continue
+        middle = np.median(near, axis=0)
+        flat = (near.max(axis=0) - near.min(axis=0)).max() <= limits.MARK_RING_FLAT.value  # texture stays
+        if flat and np.abs(before[j + 2, i + 2] - middle).max() <= limits.MARK_RING_STEP.value:
+            out[mark.y + j, mark.x + i, :3] = np.round(middle)
+    return out
+
+
 def footprint(mark: Mark, shape: tuple[int, int]) -> np.ndarray:
     """Pixels the mark touches."""
     mask = np.zeros(shape, bool)
