@@ -1,6 +1,6 @@
 # natjang 기준표
 
-만들기 전 조사(2026-12-25)에서 뽑은 검사 기준과, 0.1.0에서 구현한 상태입니다. `limits.py`의 값이 이 표를 따릅니다.
+만들기 전 조사(2026-12-25)에서 뽑은 검사 기준과, 0.2.0에서 구현한 상태입니다. `limits.py`의 값이 이 표를 따릅니다.
 실제 제미나이 시트와 게임 엔진으로는 확인하지 않았습니다.
 
 **근거 등급**
@@ -93,6 +93,23 @@
 - 잠정: 투명 입력으로 보는 테두리 비율 0.5(입력 경로만 고름), 격자 추정의 가운데 허용 0.25(격자만 고름), 자유 탐색의 별 마크 후보 점수 0.6(판정에 안 씀), `--anchor-x feet`의 아래 10%. 앞의 둘은 잘못 고르면 경고 결과가 달라질 수 있습니다.
 - 선례: 그림 안 키색 비율 0.5%, 테두리 띠 8px, 불투명 250, 실루엣 128, 머리 영역 35%, 별 마크를 지울 때 필요한 점수 0.6.
 
+### 0.2.0에서 더한 것 (2026-12-26)
+
+| # | 검사 | 기준과 결과 | 등급 | 일부러 틀린 예 | 구현 상태 |
+|---|---|---|---|---|---|
+| 49 | 지운 갇힌 배경 | 지운 곳의 상자·화소 수·키색 거리를 보고(`holes_removed`, note). 남긴 곳은 `holes_kept`. 목록 상한 20 | 요구(알림). 48·16px는 선례, 상한은 잠정 | 몸속의 키색 보석, 15px 구멍 | 구현 · test_core_ext.py, test_safety.py. 판정에는 넣지 않음 |
+| 50 | 흐린 프레임 소실 | 칸의 화소가 모두 알파 15 이하라 사라지면 WARN(`faint_frame_dropped`), `pack`은 `frames_missing` | 요구. 알파 16은 [S2] | 알파 9만 있는 칸 | 구현 · test_core_ext.py, test_safety.py |
+| 51 | 반투명뿐인 프레임 비교 | 두 장 모두 알파 128 이상이 없으면 완전히 같을 때만 `near_duplicate`, 아니면 note | 선례(실루엣 128) | 모양이 다른 알파 110 두 장 | 구현 · test_detect_ext.py |
+| 52 | 48px 별 마크의 2K 위치 | 2048x2048·2400x1792 여백 96, 2752x1536 89, 768x1376·1376x768 73. 새 위치는 점수 0.6 이상만 경고 | 선례 [S55] | 그 위치의 마크, 마크 없는 시트 | 구현 · test_detect_ext.py. 합성 시트에서 마크 없는 경고 수는 전과 같음 |
+| 53 | 디스필 strong | 키 채널을 나머지 두 채널 평균까지 낮춤(초록). 마젠타에 적용한 방식은 natjang의 선택 | 선례 [S56] | 가장자리 혼합색 | 구현 · test_core_ext.py |
+| 54 | 아틀라스 여백 | 스프라이트 사이·가장자리가 선언한 값보다 좁으면 fail. 기본 2px | 요구. 2px는 선례 [S58] | 1px 간격 manifest | 구현 · test_atlas.py. 확대·축소 번짐은 시험 안 함 |
+| 55 | 아틀라스 좌표 | 겹침, 페이지 밖, 기준점 밖, 사각형 밖 화소, 없는 프레임, 알파 변화(알파 품질 100·무손실)는 fail | 요구 | 각각의 틀린 manifest | 구현 · test_atlas.py, test_safety.py |
+| 56 | 아틀라스 페이지 크기 | 2048px 초과 WARN, 기본 상한 4096 | 확정 [S57] | 2048 초과 페이지 | 구현 · test_atlas.py |
+| 57 | `--max-bytes`, `--min-cc-px` | 사용자가 준 값만. 기본값 없음 | 요구(사용자 지정) | 잘못된 값 | 구현 · test_core_ext.py, test_atlas.py |
+| 58 | 덮어쓰기 | `--force`여도 process는 아틀라스 manifest를, pack은 process의 JSON을 덮지 않음. 새 출력을 쓴 뒤에만 이전 파일을 지움 | 요구 | 같은 폴더, 링크 폴더, 막힌 경로 | 구현 · test_safety.py |
+
+손실 WebP 품질 88(`pack` 기본)은 요청받은 값이며 출처가 없어 잠정입니다. 판정에 쓰지 않습니다.
+
 ## 만들기 전에 직접 잰 것 (합성 도형)
 
 표의 [M번호]가 가리키는 값입니다.
@@ -164,3 +181,7 @@
 - S52 https://raw.githubusercontent.com/aldegad/sprite-gen/main/sprite_gen/frames/extract.py
 - S53 https://github.com/GargantuaX/gemini-watermark-remover/blob/main/src/core/geminiSizeCatalog.js
 - S54 http://isp-utb.github.io/seminario/papers/Pattern_Recognition_Pertuz_2013.pdf (Pertuz, Puig, Garcia, 2013)
+- S55 https://github.com/GargantuaX/gemini-watermark-remover/releases (v1.0.41, v1.0.42, v1.0.46, v1.0.47)
+- S56 https://natron.readthedocs.io/en/rb-2.5/plugins/net.sf.openfx.Despill.html
+- S57 https://docs.gl/es3/glGet (GL_MAX_TEXTURE_SIZE: "The value must be at least 2048")
+- S58 https://libgdx.com/wiki/tools/texture-packer (paddingX, paddingY 기본 2)

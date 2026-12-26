@@ -1,6 +1,7 @@
 # natjang 사용 안내 (AI 에이전트용)
 
-스프라이트 시트(주로 제미나이 생성 원본)를 검수하고, 배경을 빼고, 정렬해 WebP 시트와 `manifest.json`을 만듭니다.
+AI가 만든 스프라이트 시트(주로 제미나이 생성 원본)를 검수해 종료 코드로 알려 줍니다. 이어서 배경을 빼고, 정렬해 WebP 시트와
+`manifest.json`을 만듭니다.
 네트워크를 쓰지 않고, 입력 파일은 바꾸지 않습니다.
 
 ## 명령
@@ -11,7 +12,35 @@ natjang inspect sheet.png --out-dir qa --json         # strip.png, GIF까지
 natjang process sheets.zip --out-dir out --json       # 후처리와 패킹
 natjang process sheet.png --out-dir out --grid 4x4 --directions S,W,E,N --lossless
 natjang manifest out --json                           # manifest.json 재생성·검증
+natjang process sheet.png --out-dir out --frames-png --keyed-png --json
+natjang pack out --out atlas/atlas.webp --json        # 아틀라스 + atlas.json
+natjang pack --check atlas/atlas.json --json          # 쓰지 않고 검사
+natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zoom-edges --json
 ```
+
+## 배경 제거 옵션
+
+- 그림에 둘러싸인 배경색은 지우고 `holes_removed`(참고)로 알립니다. `items[].holes_removed.boxes` 자리를 원본과 비교하세요.
+  팔 사이 틈이면 맞습니다. 보석·잎 같은 그림이면 `--mask-override`의 `protect_boxes`나 `--key-mode floodfill`을 씁니다.
+  `distance`는 배경색과의 거리입니다. 0에 가까우면 배경일 가능성이 크지만 단정하지 마세요.
+- `holes_kept`(참고)는 둘러싸인 배경색이 남았다는 뜻입니다. 틈이면 `extra_seeds`로 지우거나 `--hole-min-px`를 낮춥니다.
+- `--mask-override 파일.json`: `{"protect_boxes":[[x,y,w,h]],"remove_boxes":[[x,y,w,h]],"extra_seeds":[[x,y]]}`, 원본 화소
+  좌표입니다. 입력이 여러 개면 `{"files":{"이름.png":{...}}}`.
+- `--hole-threshold`(1~48), `--hole-min-px`: 갇힌 곳을 지우는 조건. `--despill strong`은 가장자리의 노랑·연두가 탁해질 수
+  있고, `off`는 색이 남아 보통 `chroma_fringe` 경고가 뜹니다.
+- 알파 16 이상의 반투명은 그대로 둡니다. 15 이하뿐인 프레임은 빈 칸이 되고 `faint_frame_dropped`로 경고합니다.
+  초록·마젠타 배경 위의 반투명 이펙트는 되살릴 수 없으니 투명 PNG로 받으세요.
+
+## 프레임, 아틀라스
+
+- `--baseline-align bottom|row|center`: 생략하면 `--motion`을 따릅니다. `center`는 발 없는 이펙트용이며 이때 ax/by는 그림 중심입니다.
+- `--min-cc-px N`은 작은 조각을 지웁니다(기본 끔). 반짝이 같은 이펙트도 지워지니 사용자가 원할 때만 쓰세요.
+- `--keyed-png`는 원본 크기, `--frames-png`는 출력 칸 크기로 줄인 뒤 자른 PNG입니다.
+- `pack`의 입력은 `process --frames-png` 폴더(또는 `*.frames.json`)나 PNG·무손실 WebP입니다. `이름_anim_4f.png`는 가로
+  4장으로 나눕니다(기준점은 그림 아래 가운데, fps 8은 `fps_default`). 페이지가 여러 장이면 `outputs[]`를 읽으세요.
+- `pack`의 기본 페이지는 4096px이고 2048px를 넘으면 `texture_over_2048` 경고입니다. 손실 WebP는 투명 화소의 RGB가 0이 아닐 수
+  있습니다. 0이어야 하면 `--lossless`를 쓰세요. 파일을 옮기거나 manifest를 고친 뒤에는 `pack --check`를 돌리세요.
+- `--max-bytes`, `--min-cc-px`, `--fade-warn`의 기준은 임의로 정하지 말고 사용자에게 받으세요.
 
 - 격자는 생략하면 추정합니다. 알고 있으면 반드시 `--grid 열x행`으로 주세요.
 - 걷기 시트가 "중립, 왼발, 중립, 오른발" 순서면 `--cadence neutral`을 주세요.
@@ -47,7 +76,11 @@ natjang manifest out --json                           # manifest.json 재생성�
 
 `--json`이면 stdout에는 JSON만 나옵니다(옵션 오류 포함). `status`, `items[]`, `warnings[]`를 읽으세요.
 
-`level: "note"`는 판정에 넣지 않은 참고입니다(`grid_guessed`, `directions_unnamed`, `stride_unjudged`, `edge_key_colour`, `downscaled`, `fade_unjudged`, `mark_on_small_image`).
+`level: "note"`는 판정에 넣지 않은 참고입니다(`grid_guessed`, `directions_unnamed`, `stride_unjudged`, `edge_key_colour`, `downscaled`, `fade_unjudged`, `mark_on_small_image`, `holes_removed`, `holes_kept`, `soft_alpha_only`, `duplicate_unjudged`,
+`specks_removed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
+`soft_alpha_only`는 그 열에 알파 128 이상 화소가 없다는 뜻이고(사라지는 이펙트면 정상), `duplicate_unjudged`는 두 반투명
+프레임이 같은 그림인지 판정하지 못했다는 뜻입니다(통과가 아닙니다).
+JSON에는 `outputs[]`(쓴 파일)와 `items[].metrics`(`pack`은 최상위 `metrics`)도 있습니다.
 pass여도 `stride_unjudged`가 있으면 왼발·오른발은 확인되지 않은 것이니 그렇게 알리세요.
 
 ## WARN을 받았을 때

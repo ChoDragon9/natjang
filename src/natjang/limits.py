@@ -41,8 +41,11 @@ FEET_FRACTION = Limit(0.10, "provisional", "no source; used only with --anchor-x
 GRID_CENTRE = Limit(0.25, "provisional", "no source; half-way from cell middle to edge; only picks a grid guess")
 MAX_GRID = Limit(64, "requirement", "search and --grid bound")
 EDGE_RADIUS = Limit(3, "precedent", "agent-sprite-forge KeyParams.r_a")
+DESPILL_STRONG_MIX = Limit(0.5, "precedent", "Natron Despill: Spillmap Mix default, limit = mean of the other channels")
 DESPILL_MARGIN = Limit(12, "precedent", "agent-sprite-forge forge_matte.despill margin")
 POCKET_MIN_AREA = Limit(16, "precedent", "agent-sprite-forge remove_enclosed_pockets min_area")
+
+HOLES_LISTED = Limit(20, "provisional", "no source; only caps how many removed holes the JSON lists")
 
 # quality gates (WARN)
 FRINGE_DOMINANCE = Limit(20.0, "precedent", "agent-sprite-forge key_ring_spill (S9, S10)")
@@ -67,6 +70,10 @@ MARK_CANDIDATE = Limit(0.60, "provisional", "no source for a free search; listed
 # output
 WEBP_MAX_SIDE = Limit(16383, "firm", "WebP FAQ (S19)")
 TEXTURE_WARN_SIDE = Limit(4096, "firm", "WebGL best practices / web3dsurvey (S20, S21)")
+TEXTURE_SAFE_SIDE = Limit(2048, "firm", "OpenGL ES 3.0 GL_MAX_TEXTURE_SIZE: the value must be at least 2048 "
+                                       "(https://docs.gl/es3/glGet)")
+ATLAS_GUTTER = Limit(2, "precedent", "libGDX TexturePacker paddingX/paddingY default (S58)")
+ATLAS_QUALITY = Limit(88, "provisional", "requested default; no source")
 
 # reported only
 PLAN_DIFF_0_1 = Limit(10.0, "provisional", "plan value, no source found")

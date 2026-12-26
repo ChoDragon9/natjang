@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image
 
+from . import anchor
 from .report import finding
 
 GENERATOR = "natjang"
@@ -17,7 +18,8 @@ FRAME_KEYS = ("name", "row", "col", "direction", "x", "y", "w", "h", "ax", "by",
 
 
 def sheet_entry(file: str, size: tuple[int, int], cols: int, rows: int, cell: tuple[int, int],
-                directions: list[str], placement, fps: float, padding: int, motion: str) -> dict:
+                directions: list[str], placement, fps: float, padding: int, motion: str,
+                align: str | None = None) -> dict:
     stem = Path(file).stem
     frames = []
     for r, c in sorted(placement.cells):
@@ -25,8 +27,15 @@ def sheet_entry(file: str, size: tuple[int, int], cols: int, rows: int, cell: tu
                        "x": c * cell[0], "y": r * cell[1], "w": cell[0], "h": cell[1],
                        "ax": placement.ax, "by": placement.by, "bounce": placement.bounce[(r, c)]})
     return {"file": file, "size": list(size), "grid": f"{cols}x{rows}", "cell": list(cell), "motion": motion,
-            "directions": directions, "fps": fps, "alpha": "straight", "anchor_units": UNITS,
+            "baseline_align": anchor.alignment(motion, align), "directions": directions, "fps": fps, "alpha": "straight", "anchor_units": UNITS,
             "padding": padding, "frames": frames}
+
+
+def frames_index(stem: str, folder: str, frames: list[dict], fps: float, motion: str,
+                 missing: list[str]) -> dict:
+    """<stem>.frames.json: the tight-cropped frame PNGs and how to put each back in its cell."""
+    return {"generator": GENERATOR, "kind": "frames", "schema": SCHEMA, "sheet": stem, "fps": fps, "motion": motion,
+            "missing": missing, "frames": [{**frame, "file": f"{folder}/{frame['file']}"} for frame in frames]}
 
 
 def validate(manifest: dict, folder: Path) -> list[dict]:

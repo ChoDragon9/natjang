@@ -8,7 +8,7 @@ Copyright (c) 2026 0x0funky. See THIRD_PARTY_NOTICES.md.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from scipy import ndimage
@@ -119,12 +119,74 @@ def detect_background(rgba: np.ndarray) -> Background:
     return best
 
 
+@dataclass
+class Keying:
+    """How to cut. None means the value in limits.py."""
+    mode: str = "holes"                   # "floodfill": only what is connected to the border goes
+    hole_threshold: float | None = None   # RGB distance of a pixel that counts as a hole's seed
+    hole_min_px: int | None = None
+    despill: str = "conservative"         # "strong" | "off" (edge colours stay as they were)
+    protect: np.ndarray | None = None     # pixels keying must leave as they are
+    remove: np.ndarray | None = None      # pixels to clear whatever they are
+    seeds: list = field(default_factory=list)  # [x, y]: clear the region of similar colour around it
+
+
+@dataclass
+class Cut:
+    rgba: np.ndarray
+    removed: list = field(default_factory=list)  # enclosed key-coloured regions that were cleared
+    kept: list = field(default_factory=list)     # and those left in the picture
+    seeded: int = 0                              # pixels cleared by extra seeds
+
+
+def _regions(labels: np.ndarray, chosen: np.ndarray, visible: np.ndarray, distance: np.ndarray) -> list[dict]:
+    """Box, size and median distance from the key of each chosen label, largest first."""
+    ys, xs = np.nonzero(chosen[labels] & visible)
+    if not len(ys):
+        return []
+    owner = labels[ys, xs]
+    order = np.argsort(owner, kind="stable")
+    cuts = np.flatnonzero(np.diff(owner[order])) + 1
+    found = []
+    for part in np.split(order, cuts):
+        y, x = ys[part], xs[part]
+        found.append({"box": [int(x.min()), int(y.min()), int(x.max() - x.min() + 1), int(y.max() - y.min() + 1)],
+                      "pixels": len(part), "distance": round(float(np.median(distance[y, x])), 1)})
+    return sorted(found, key=lambda h: (-h["pixels"], h["box"]))
+
+
+def _seeded(rgba: np.ndarray, seeds: list, protect: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
+    """(region, seed colour) for every extra seed: connected pixels within KEY_TOLERANCE of it."""
+    rgb = rgba[..., :3].astype(np.float32)
+    result = []
+    for x, y in seeds:
+        near = (np.linalg.norm(rgb - rgb[y, x], axis=2) <= limits.KEY_TOLERANCE.value) & (rgba[..., 3] > 0) & ~protect
+        labels, _ = ndimage.label(near, structure=EIGHT)
+        result.append((labels == labels[y, x], rgb[y, x]))
+    return result
+
+
 def key_out(rgba: np.ndarray, background: Background) -> np.ndarray:
     """Return straight-alpha RGBA with the backdrop removed and RGB zero where alpha is zero."""
+    return cut(rgba, background).rgba
+
+
+def cut(rgba: np.ndarray, background: Background, keying: Keying | None = None) -> Cut:
+    """key_out with options, also saying which enclosed regions were cleared or left."""
+    keying = keying or Keying()
+    nothing = np.zeros(rgba.shape[:2], bool)
+    protect = nothing if keying.protect is None else keying.protect
+    clear = nothing.copy() if keying.remove is None else keying.remove.copy()
+    seeded = _seeded(rgba, keying.seeds, protect)
+    by_seed = nothing.copy()
+    for region, _ in seeded:
+        by_seed |= region
+    clear |= by_seed
     out = rgba.copy()
+    result = Cut(out, seeded=int(by_seed.sum()))
     if background.kind == "transparent":
-        out[out[..., 3] == 0] = 0
-        return out
+        out[clear | (out[..., 3] == 0)] = 0
+        return result
     if background.key is None:
         raise ValueError("no key colour to remove")
     kind, key = background.kind, background.key
@@ -138,29 +200,49 @@ def key_out(rgba: np.ndarray, background: Background) -> np.ndarray:
     keep = np.zeros(count + 1, bool)
     edge = np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]])
     keep[edge] = True
-    # enclosed holes (between arm and body) need enough true key pixels
-    seeds = np.bincount(labels[core], minlength=count + 1)
-    keep |= seeds >= limits.POCKET_MIN_AREA.value
     keep[0] = False
-    background_mask = keep[labels]
+    # enclosed holes (between arm and body) need enough true key pixels
+    enclosed = np.bincount(labels[core], minlength=count + 1) >= limits.POCKET_MIN_AREA.value
+    if keying.mode == "holes":
+        threshold = limits.KEY_TOLERANCE.value if keying.hole_threshold is None else keying.hole_threshold
+        smallest = limits.POCKET_MIN_AREA.value if keying.hole_min_px is None else keying.hole_min_px
+        holes = np.bincount(labels[core & (distance <= threshold)], minlength=count + 1) >= smallest
+    else:
+        holes = np.zeros(count + 1, bool)
+    holes &= ~keep
+    holes[0] = enclosed[0] = False
+    visible = (rgba[..., 3] >= limits.EMPTY_ALPHA.value) & ~protect & ~clear
+    result.removed = _regions(labels, holes, visible, distance)
+    present = np.bincount(labels[core], minlength=count + 1) > 0  # any size: what stays must be said
+    result.kept = _regions(labels, present & ~keep & ~holes, visible, distance)
+    background_mask = (keep | holes)[labels] & ~protect
+    for region, colour in seeded:  # a key-coloured patch gets the same soft edge as the backdrop
+        if float(dominance(colour, kind)) >= limits.KEY_MIN_DOMINANCE.value:
+            background_mask |= region
 
     alpha = np.where(background_mask, 0.0, 1.0).astype(np.float32)
     # soft edge: within EDGE_RADIUS of the backdrop, alpha follows how much key is mixed in
-    near = (~background_mask) & ndimage.binary_dilation(
+    near = (~background_mask) & ~protect & ndimage.binary_dilation(
         background_mask, structure=EIGHT, iterations=int(limits.EDGE_RADIUS.value))
     margin = float(limits.DESPILL_MARGIN.value)
     mixed = np.clip((lean - margin) / max(1.0, key_lean - margin), 0.0, 1.0)
     alpha[near] = 1.0 - mixed[near]
     alpha[alpha < 1.0 / 255.0 * 4] = 0.0
 
+    # un-mixing already brings the key excess down to the margin, so "off" has to skip it as well
     colour = rgb.copy()
-    soft = near & (alpha > 0) & (alpha < 1)
+    soft = near & (alpha > 0) & (alpha < 1) & (keying.despill != "off")
     a = alpha[soft][:, None]
     colour[soft] = np.clip((rgb[soft] - (1.0 - a) * key) / a, 0.0, 255.0)
 
     # despill: take the leftover key excess off edge pixels
     spill = dominance(colour, kind)
-    affected = near & (spill > margin)
+    if keying.despill == "strong":  # limit = mean of the channels that are not the key's, no margin
+        margin = 0.0
+        if kind == "green":  # magenta has a single other channel, so its mean is green itself
+            mix = limits.DESPILL_STRONG_MIX.value
+            spill = colour[..., 1] - (mix * colour[..., 0] + (1.0 - mix) * colour[..., 2])
+    affected = near & (spill > margin) & (keying.despill != "off")
     channels = (1,) if kind == "green" else (0, 2)
     for channel in channels:
         plane = colour[..., channel]
@@ -168,23 +250,28 @@ def key_out(rgba: np.ndarray, background: Background) -> np.ndarray:
 
     out[..., :3] = np.round(colour).astype(np.uint8)
     out[..., 3] = np.minimum(np.round(alpha * 255), rgba[..., 3]).astype(np.uint8)
-    out[out[..., 3] == 0] = 0
-    return out
+    out[protect] = rgba[protect]
+    out[clear | (out[..., 3] == 0)] = 0
+    return result
 
 
-def fringe_share(rgba: np.ndarray, kind: str) -> float:
+def fringe_share(rgba: np.ndarray, kind: str, ignore: np.ndarray | None = None) -> float:
     """Share of the outer edge ring of the artwork that still leans to the key."""
     solid = rgba[..., 3] >= limits.EMPTY_ALPHA.value
     ring = solid & ndimage.binary_dilation(~solid, structure=EIGHT)
+    if ignore is not None:
+        ring &= ~ignore
     if not ring.any() or kind not in KEYS:
         return 0.0
     return float((dominance(rgba[..., :3], kind)[ring] > limits.FRINGE_DOMINANCE.value).mean())
 
 
-def key_like_material(rgba: np.ndarray, kind: str) -> float:
+def key_like_material(rgba: np.ndarray, kind: str, ignore: np.ndarray | None = None) -> float:
     """Share of the artwork's interior that is coloured like the key (e.g. a green cloak on green)."""
     solid = rgba[..., 3] >= limits.OPAQUE_ALPHA.value
     interior = ndimage.binary_erosion(solid, structure=EIGHT, iterations=int(limits.EDGE_RADIUS.value) + 1)
+    if ignore is not None:
+        interior &= ~ignore
     if not interior.any() or kind not in KEYS:
         return 0.0
     return float((dominance(rgba[..., :3], kind)[interior] > limits.KEY_MIN_DOMINANCE.value).mean())

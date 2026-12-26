@@ -140,8 +140,44 @@ def split(rgba: np.ndarray, cols: int, rows: int, *, expected: int | None = None
         r, c = divmod(index, cols)
         frames.append(Frame(r, c, crop, int(x0 - xs[c]), int(y0 - ys[r]), part[y0:y1, x0:x1].copy()))
 
+    faint = (rgba[..., 3] > 0) & ~claimed
+    if ignore is not None:
+        faint &= ~ignore
+    drawn = {f.row * cols + f.col for f in frames}
+    for index in range(min(expected, cells)):
+        left_out = rgba[..., 3][faint & (cell_of == index)] if index not in drawn else []
+        if len(left_out):  # there was something, and nothing of it reaches the output
+            findings.append(finding(
+                "faint_frame_dropped",
+                f"r{index // cols}c{index % cols}: 입력에 아주 흐린 화소(최대 알파 {int(left_out.max())})가 있었지만 "
+                "전부 빈 것으로 보아 결과 칸이 비었습니다.",
+                value={"pixels": len(left_out), "max_alpha": int(left_out.max())},
+                next_action="이펙트의 마지막 장이면 더 진하게 다시 만드세요. 얼룩이면 빈 칸이 맞는지만 확인하세요."))
+
     lost = int(mask.sum()) - sum(int(f.mask.sum()) for f in frames)
     if lost:
         findings.append(finding("pixel_loss", f"분리 과정에서 그림 화소 {lost}개가 빠졌습니다.", level="fail",
                                 value=lost, next_action="natjang 버그입니다. 입력과 함께 알려 주세요."))
     return frames, findings
+
+
+def drop_specks(frame: Frame, smallest: int) -> tuple[Frame, int, int]:
+    """Without the connected pieces below ``smallest`` px; the largest piece always stays.
+    Returns (frame, pieces dropped, pixels dropped)."""
+    labels, count = ndimage.label(frame.mask, structure=EIGHT)
+    sizes = np.bincount(labels.ravel(), minlength=count + 1)
+    sizes[0] = 0
+    small = sizes < smallest
+    small[0] = False
+    small[int(sizes.argmax())] = False
+    if not small.any():
+        return frame, 0, 0
+    mask = frame.mask & ~small[labels]
+    # the faint rim (alpha 1..15) goes with the piece it surrounded
+    pixels = mask | (~frame.mask & ndimage.binary_dilation(mask, structure=EIGHT, iterations=2)
+                     & (frame.rgba[..., 3] > 0))
+    ys, xs = np.nonzero(pixels)
+    y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+    crop = np.where(pixels[y0:y1, x0:x1, None], frame.rgba[y0:y1, x0:x1], 0).astype(np.uint8)
+    kept = Frame(frame.row, frame.col, crop, int(frame.x + x0), int(frame.y + y0), mask[y0:y1, x0:x1].copy())
+    return kept, int(small.sum()), int(sizes[small].sum())

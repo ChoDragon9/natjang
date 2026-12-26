@@ -1,4 +1,4 @@
-"""natjang inspect | process | manifest | guide.
+"""natjang inspect | process | manifest | pack | preview | guide.
 
 stdout carries only the result (JSON with --json); everything else goes to stderr.
 """
@@ -13,7 +13,7 @@ import tempfile
 from importlib import resources
 from pathlib import Path
 
-from . import __version__, inputs, limits, manifest, pack, pipeline, report
+from . import __version__, anchor, atlas, inputs, limits, manifest, override, pack, pipeline, report
 from .report import NatjangError
 
 
@@ -25,7 +25,8 @@ class Parser(argparse.ArgumentParser):
     def error(self, message):
         if Parser.json_mode:
             emit({"status": "error", "command": None, "items": [], "warnings": [
-                {"code": "usage", "level": "error", "message": message, "next_action": "natjang guide 를 보세요."}]})
+                {"code": "usage", "level": "error", "message": message, "next_action": "natjang guide 를 보세요."}],
+                "outputs": []})
         self.print_usage(sys.stderr)
         print(f"natjang: {message}", file=sys.stderr)
         sys.exit(report.EXIT_USAGE)
@@ -57,9 +58,22 @@ def _ranged(kind, low, high):
     return parse
 
 
+def _key_colour(text: str) -> str:
+    names = {"auto": "auto", "#00ff00": "green", "#ff00ff": "magenta"}
+    if text.lower() not in names:
+        raise argparse.ArgumentTypeError(f"auto, #00FF00, #FF00FF 중 하나여야 합니다: {text}")
+    return names[text.lower()]
+
+
+def _mark_choice(text: str) -> bool:
+    if text not in ("auto", "gemini", "off"):
+        raise argparse.ArgumentTypeError(f"auto, gemini, off 중 하나여야 합니다: {text}")
+    return text != "off"
+
+
 def build_parser() -> Parser:
     parser = Parser(prog="natjang", allow_abbrev=False,
-                    description="스프라이트 시트 검수·후처리. 종료 코드: 0 pass, 1 error, 2 usage, 3 warn, 4 fail")
+                    description="AI가 만든 스프라이트 시트를 검수해 종료 코드로 알리고 후처리합니다. 종료 코드: 0 pass, 1 error, 2 usage, 3 warn, 4 fail")
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
 
@@ -71,7 +85,24 @@ def build_parser() -> Parser:
                         help="turn: 열마다 방향이 다른 시트 (흐림을 비교하지 않음)")
     shared.add_argument("--cadence", choices=("contact", "neutral"), default="contact",
                         help="walk의 0번 프레임이 접지(contact)인지 중립(neutral)인지")
-    shared.add_argument("--key", choices=("auto", "green", "magenta", "transparent"), default="auto")
+    key = shared.add_mutually_exclusive_group()
+    key.add_argument("--key", choices=("auto", "green", "magenta", "transparent"), default="auto")
+    key.add_argument("--key-color", dest="key", type=_key_colour, default="auto", metavar="auto|#00FF00|#FF00FF",
+                     help="--key 의 다른 이름")
+    shared.add_argument("--key-mode", choices=("holes", "floodfill"), default="holes",
+                        help="holes: 갇힌 배경색도 지움. floodfill: 테두리와 이어진 배경만 지움")
+    tolerance, pocket = int(limits.KEY_TOLERANCE.value), int(limits.POCKET_MIN_AREA.value)
+    shared.add_argument("--hole-threshold", type=_ranged(float, 1, tolerance), metavar="N",
+                        help=f"갇힌 배경으로 셀 화소의 키색과의 RGB 거리 (기본 {tolerance})")
+    shared.add_argument("--hole-min-px", type=_ranged(int, 1, 100000), metavar="N",
+                        help=f"그런 화소가 N개 이상인 곳만 지움 (기본 {pocket})")
+    shared.add_argument("--despill", choices=("conservative", "strong", "off"), default="conservative",
+                        help="가장자리에 묻은 배경색 빼기 (off: 색은 그대로, 투명도만 바꿈)")
+    shared.add_argument("--mask-override", metavar="FILE", help="지킬 상자, 지울 상자, 추가 씨앗을 적은 JSON")
+    shared.add_argument("--min-cc-px", type=_ranged(int, 1, 100000), metavar="N",
+                        help="프레임에서 N화소보다 작은 조각을 지움 (기본 끔, 가장 큰 조각은 남김)")
+    shared.add_argument("--baseline-align", choices=anchor.ALIGNMENTS,
+                        help="bottom: 프레임마다 발 기준. row: 행 전체가 기준 하나. center: 그림 중심 (생략하면 --motion 에 따름)")
     shared.add_argument("--preset", choices=tuple(pack.PRESETS), default="char")
     shared.add_argument("--cell", type=_ranged(int, 128, 384), help="프리셋 범위 안의 칸 크기")
     shared.add_argument("--padding", type=_ranged(int, 1, 32), default=int(limits.DEFAULT_PADDING.value))
@@ -93,7 +124,14 @@ def build_parser() -> Parser:
 
     process = commands.add_parser("process", parents=[shared], allow_abbrev=False, help="검수 + 후처리 + 패킹")
     process.add_argument("--out-dir", required=True)
-    process.add_argument("--remove-mark", action="store_true", help="보이는 별 마크를 역계산으로 지움")
+    mark = process.add_mutually_exclusive_group()
+    mark.add_argument("--remove-mark", action="store_true", help="보이는 별 마크를 역계산으로 지움")
+    mark.add_argument("--remove-watermark", dest="remove_mark", type=_mark_choice, default=False,
+                      metavar="auto|gemini|off", help="auto와 gemini는 --remove-mark 와 같음")
+    process.add_argument("--keyed-png", action="store_true", help="배경만 지운 원본 크기 PNG도 저장")
+    process.add_argument("--frames-png", action="store_true", help="프레임별로 딱 맞게 자른 PNG와 frames.json도 저장")
+    process.add_argument("--max-bytes", type=_ranged(int, 1, 2 ** 40), metavar="N",
+                         help="시트 파일이 N바이트를 넘으면 경고 (기본값 없음)")
     process.add_argument("--q", type=_ranged(int, *pack.Q_RANGE), default=85, help="손실 WebP 품질 82~86")
     process.add_argument("--lossless", action="store_true", help="무손실 WebP (투명 화소 RGB=0 보장)")
 
@@ -101,7 +139,9 @@ def build_parser() -> Parser:
     build.add_argument("folder")
     build.add_argument("--json", action="store_true")
 
-    commands.add_parser("guide", allow_abbrev=False, help="에이전트용 사용 안내")
+    atlas.add_parsers(commands, Parser)
+    guide = commands.add_parser("guide", allow_abbrev=False, help="에이전트용 사용 안내")
+    guide.add_argument("--json", action="store_true")
     return parser
 
 
@@ -111,7 +151,10 @@ def _options(args) -> pipeline.Options:
         preset=args.preset, cell=args.cell, padding=args.padding, anchor_x=args.anchor_x,
         match_height=args.match_height, directions=args.directions, fps=args.fps, fade_warn=args.fade_warn,
         remove_mark=getattr(args, "remove_mark", False), quality=getattr(args, "q", 85),
-        lossless=getattr(args, "lossless", False))
+        lossless=getattr(args, "lossless", False), key_mode=args.key_mode, hole_threshold=args.hole_threshold,
+        hole_min_px=args.hole_min_px, despill=args.despill, min_cc_px=args.min_cc_px,
+        baseline_align=args.baseline_align, keyed_png=getattr(args, "keyed_png", False),
+        frames_png=getattr(args, "frames_png", False), max_bytes=getattr(args, "max_bytes", None))
 
 
 def _check_out_dir(out_dir: Path, source: Path) -> None:
@@ -123,20 +166,50 @@ def _check_out_dir(out_dir: Path, source: Path) -> None:
         raise NatjangError("out_dir_not_folder", "--out-dir 가 파일입니다.", "폴더를 지정하세요.")
 
 
-def _drop_previous(out_dir: Path, stem: str, protected: set[Path]) -> None:
-    """With --force, remove what an earlier natjang run wrote for this sheet, so nothing stale stays."""
+def _previous_files(out_dir: Path, stem: str, protected: set[Path]) -> list[Path]:
+    """What an earlier natjang run wrote for this sheet. With --force the ones not rewritten are removed."""
     meta = out_dir / f"{stem}.meta.json"
     try:
-        previews = json.loads(meta.read_text(encoding="utf-8")).get("previews", [])
-    except (OSError, ValueError, AttributeError):
-        return
-    for name in [f"{stem}.webp", meta.name, *previews]:
-        path = out_dir / str(name)
-        if Path(str(name)).name == str(name) and path.is_file() and path.resolve() not in protected:
+        entry = json.loads(meta.read_text(encoding="utf-8"))
+        written = [*entry.get("previews", []), *entry.get("extra_files", [])]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
+    folder = f"{stem}_frames"
+    real_folder = not (out_dir / folder).is_symlink()  # a linked folder may lead anywhere: leave it alone
+    old = []
+    for name in [f"{stem}.webp", meta.name, *written]:
+        path, base = out_dir / str(name), Path(str(name)).name
+        ours = str(name) == base or (real_folder and str(name) == f"{folder}/{base}")  # nothing outside
+        if ours and path.is_file() and path.resolve() not in protected:
+            old.append(path)
+    return old
+
+
+def _remove_stale(old: list[Path], written: list[str], out_dir: Path, stem: str) -> None:
+    for path in old:
+        if str(path) not in written and path.is_file():
             path.unlink()
+    frames = out_dir / f"{stem}_frames"
+    if frames.is_dir() and not frames.is_symlink() and not any(frames.iterdir()):
+        frames.rmdir()
 
 
-def _write(out_dir: Path, files: dict[str, bytes], protected: set[Path], force: bool) -> None:
+def _is_atlas_manifest(path: Path) -> bool:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data.get("generator") == manifest.GENERATOR and data.get("kind") == "atlas"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _keep_atlas(path: Path) -> None:
+    if _is_atlas_manifest(path):
+        raise NatjangError("output_exists", f"pack이 만든 아틀라스 manifest가 있어 덮어쓰지 않습니다: {path}",
+                           "process 에는 다른 --out-dir 를 쓰세요.")
+
+
+def _write(out_dir: Path, files: dict[str, bytes], protected: set[Path], force: bool) -> list[str]:
+    """Write everything or, when a name is taken, nothing. Returns the paths."""
     targets = {out_dir / name: data for name, data in files.items()}
     for target in targets:
         if target.resolve() in protected:
@@ -144,18 +217,28 @@ def _write(out_dir: Path, files: dict[str, bytes], protected: set[Path], force: 
                                "다른 --out-dir 를 쓰세요.")
         if target.exists() and not force:
             raise NatjangError("output_exists", f"이미 있습니다: {target}", "--force 를 쓰거나 다른 폴더를 지정하세요.")
-    out_dir.mkdir(parents=True, exist_ok=True)
+    for target in targets:  # check everything before writing anything
+        parent = target.parent
+        if parent != out_dir and (parent.is_symlink() or (parent.exists() and not parent.is_dir())):
+            raise NatjangError("output_not_folder", f"폴더여야 할 자리에 파일이나 링크가 있습니다: {parent}",
+                               "그 자리를 치우거나 다른 --out-dir 를 쓰세요.")
+        if target.is_dir():
+            raise NatjangError("output_is_folder", f"출력 이름이 폴더입니다: {target}", "그 폴더를 치우세요.")
+    for parent in {out_dir, *(target.parent for target in targets)}:
+        parent.mkdir(parents=True, exist_ok=True)
     for target, data in targets.items():
         # write beside, then rename: a hard or symbolic link to an input is replaced, not written through
-        handle, temporary = tempfile.mkstemp(dir=out_dir, prefix=".natjang-")
+        handle, temporary = tempfile.mkstemp(dir=target.parent, prefix=".natjang-")
         with os.fdopen(handle, "wb") as stream:
             stream.write(data)
         os.chmod(temporary, 0o644)
         os.replace(temporary, target)
+    return [str(target) for target in targets]
 
 
 def _write_manifest(out_dir: Path, protected: set[Path], force: bool) -> list[dict]:
     path = out_dir / "manifest.json"
+    _keep_atlas(path)
     if path.exists():
         try:
             ours = json.loads(path.read_text(encoding="utf-8")).get("generator") == manifest.GENERATOR
@@ -166,7 +249,8 @@ def _write_manifest(out_dir: Path, protected: set[Path], force: bool) -> list[di
                                "다른 --out-dir 를 쓰세요.")
     metas = manifest.load_metas(out_dir)
     if not metas:  # every sheet was dropped: an old manifest would point at nothing
-        path.unlink(missing_ok=True)
+        if path.resolve() not in protected:
+            path.unlink(missing_ok=True)
         return []
     data = manifest.build(metas)
     findings = manifest.validate(data, out_dir)
@@ -176,15 +260,21 @@ def _write_manifest(out_dir: Path, protected: set[Path], force: bool) -> list[di
 
 def run(args) -> dict:
     command = args.command
-    items, warnings = [], []
+    items, warnings, outputs = [], [], []
     statuses = []
     options = _options(args)
     out_dir = Path(args.out_dir) if args.out_dir else None
     if out_dir:
         _check_out_dir(out_dir, Path(args.input))
+    if command == "process":
+        _keep_atlas(out_dir / "manifest.json")
     sources = inputs.collect(args.input, max_files=args.max_files,
                              max_bytes=args.max_mb * 1024 * 1024 if args.max_mb else None)
     protected = {s.origin for s in sources} | {Path(args.input).resolve()}
+    if args.mask_override:
+        path = Path(args.mask_override)
+        options.overrides = override.load(path, [s.name for s in sources])
+        protected.add(path.resolve())
     wrote_sheet = False
     stems: set[str] = set()
     for source in sources:
@@ -196,20 +286,25 @@ def run(args) -> dict:
             stems.add(stem.casefold())
             if out_dir:
                 files = pipeline.render(sheet, stem, options, packed=command == "process")
+                old = []
                 if command == "process" and args.force:
-                    _drop_previous(out_dir, stem, protected)
+                    old = _previous_files(out_dir, stem, protected)
                     wrote_sheet = wrote_sheet or (out_dir / "manifest.json").exists()
                 elif command == "process" and f"{stem}.meta.json" not in files \
                         and (out_dir / f"{stem}.meta.json").exists():
                     sheet.findings.append(report.finding(
                         "stale_output", "이번에는 시트를 만들지 못했고, 이전 실행의 결과가 출력 폴더에 남아 있습니다.",
                         next_action="그 파일을 쓰지 마세요. --force 로 다시 실행하면 지웁니다."))
-                _write(out_dir, files, protected, args.force)
+                written = _write(out_dir, files, protected, args.force)
+                _remove_stale(old, written, out_dir, stem)
+                outputs += written
                 wrote_sheet = wrote_sheet or f"{stem}.meta.json" in files
                 if "previews" in sheet.item:
                     sheet.item["previews"] = [str(out_dir / n) for n in sheet.item["previews"]]
-                if "output" in sheet.item:
-                    sheet.item["output"] = str(out_dir / sheet.item["output"])
+                for name in ("output", "keyed_png", "frames_json"):
+                    if name in sheet.item:
+                        sheet.item[name] = str(out_dir / sheet.item[name])
+            sheet.item["metrics"] = pipeline.metrics(sheet.item)
             item, findings = sheet.item, sheet.findings
         except NatjangError as error:
             item, findings = {"file": source.name}, [error.finding()]
@@ -221,9 +316,11 @@ def run(args) -> dict:
         found = _write_manifest(out_dir, protected, args.force)
         warnings += found
         statuses.append(report.status_of(found))
-    payload = {"status": report.worst(statuses), "command": command, "items": items, "warnings": warnings}
+    payload = {"status": report.worst(statuses), "command": command, "items": items, "warnings": warnings,
+               "outputs": outputs}
     if wrote_sheet and (out_dir / "manifest.json").exists():
         payload["manifest"] = str(out_dir / "manifest.json")
+        outputs.append(payload["manifest"])
     return payload
 
 
@@ -236,7 +333,7 @@ def run_manifest(folder: str) -> dict:
     findings = _write_manifest(path, set(), False)
     status = report.status_of(findings)
     return {"status": status, "command": "manifest", "items": [{"file": str(path / "manifest.json"),
-            "status": status}], "warnings": findings}
+            "status": status}], "warnings": findings, "outputs": [str(path / "manifest.json")]}
 
 
 def human(payload: dict) -> str:
@@ -253,12 +350,22 @@ def human(payload: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     Parser.json_mode = "--json" in argv
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "key_mode", None) == "floodfill" and (args.hole_threshold, args.hole_min_px) != (None, None):
+        parser.error("--hole-threshold 와 --hole-min-px 는 --key-mode holes 에서만 씁니다")
     if args.command == "guide":
-        print(resources.files("natjang").joinpath("assets", "AGENTS.md").read_text(encoding="utf-8"))
+        text = resources.files("natjang").joinpath("assets", "AGENTS.md").read_text(encoding="utf-8")
+        if args.json:
+            emit({"status": "pass", "command": "guide", "items": [], "warnings": [], "outputs": [], "guide": text})
+        else:
+            print(text)
         return report.EXIT_PASS
     try:
-        payload = run_manifest(args.folder) if args.command == "manifest" else run(args)
+        if args.command == "manifest":
+            payload = run_manifest(args.folder)
+        else:
+            payload = atlas.run(args) if args.command in ("pack", "preview") else run(args)
     except (NatjangError, OSError, MemoryError) as error:
         if not isinstance(error, NatjangError):
             error = NatjangError("io_error", f"{type(error).__name__}: {error}", "경로와 권한을 확인하세요.")
@@ -269,6 +376,7 @@ def main(argv: list[str] | None = None) -> int:
         payload = {"status": "error", "command": args.command, "items": [], "warnings": [
             {"code": "internal", "level": "error", "message": f"{type(error).__name__}: {error}",
              "next_action": "natjang 버그일 수 있습니다."}]}
+    payload.setdefault("outputs", [])
     if args.json:
         emit(payload)
     else:

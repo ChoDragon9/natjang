@@ -1,3 +1,3 @@
-"""natjang: sprite sheet QA and post-processing for AI agents."""
+"""natjang: checks AI-generated sprite sheets and reports by exit code, then post-processes them."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

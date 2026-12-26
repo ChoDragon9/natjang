@@ -1,13 +1,18 @@
 # natjang
 
-AI 에이전트가 부르는 스프라이트 시트 검수·후처리 CLI입니다. 시트(주로 제미나이 생성 원본)를 받아
-검수 → 배경 제거 → 연결 요소로 프레임 분리 → 발 접지선 정렬 → 2x(DPR) 리사이즈·WebP 패킹 → `manifest.json`
-까지 한 번에 처리합니다. 네트워크를 쓰지 않고 입력 파일은 바꾸지 않습니다.
+**AI가 만든 스프라이트 시트를 검수해서 종료 코드로 알려 주는** CLI입니다(주로 제미나이 생성 원본, AI 에이전트가 부르는
+것을 전제로 합니다). 검수 뒤에는 후처리를 이어서 합니다: 배경 제거 → 연결 요소로 프레임 분리 → 발 접지선 정렬 →
+2x(DPR) 리사이즈·WebP 시트 → `manifest.json`. 네트워크를 쓰지 않고 입력 파일은 바꾸지 않습니다.
+
+`pack`(아틀라스 묶기)과 `preview`(눈으로 볼 그림)는 그 뒤를 잇는 편의 기능입니다. TexturePacker 같은 전용 패커를
+대신하려는 것이 아닙니다(회전, 다각형 자르기, 가장자리 늘리기, 엔진별 출력 형식은 없습니다).
 
 ## 먼저: 확인하지 못한 것
 
 - **실제 제미나이 시트로는 시험하지 않았습니다.** 테스트와 숫자는 모두 합성 도형 결과입니다.
-- **게임 엔진에서 읽어 보지 않았습니다.** manifest 형식도 특정 엔진에 맞춘 것이 아닙니다.
+- **게임 엔진에서 읽어 보지 않았습니다.** manifest 형식도 특정 엔진에 맞춘 것이 아닙니다. 아틀라스의 여백은 원래 크기에서
+  저장 손실만 확인했고, 확대·축소 때의 번짐은 시험하지 않았습니다.
+- 0.2.0의 테스트는 scipy 대신 numpy로 만든 대용품으로 돌렸습니다.
 - 별 마크 감지는 합성 시트에서도 틀립니다. 마크 없는 60장 중 2장에 경고했고, 마크를 넣은 120건 중 7건은 못 찾았고 5건은 1~3px 어긋났습니다.
 - 문턱값 가운데 상당수는 다른 프로젝트 하나의 기본값(선례)이라 경고에만 씁니다. [docs/criteria.md](docs/criteria.md)
 
@@ -32,6 +37,9 @@ pytest
 ```sh
 natjang inspect sheet.png --out-dir qa --json
 natjang process sheets.zip --out-dir out --grid 4x4 --json
+natjang process sheet.png --out-dir out --frames-png       # 프레임별 PNG와 frames.json
+natjang pack out --out atlas/atlas.webp --json              # 아틀라스와 atlas.json
+natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/preview.png --zoom-edges
 natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
 ```
 
@@ -45,6 +53,9 @@ natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
 
 `process`의 출력: 시트별 `<이름>.webp`, `<이름>.meta.json`, `<이름>_strip.png`, 방향별 GIF, 그리고 `manifest.json`.
 
+- 선택 출력: `--keyed-png`(배경만 지운 원본 크기 PNG), `--frames-png`(출력 칸 크기 프레임을 딱 맞게 자른 PNG + `<이름>.frames.json`).
+- 그림에 둘러싸인 배경색은 지우고 `holes_removed`로 자리를 알립니다. 같은 색 장식이 지워졌으면 `--mask-override`의
+  `protect_boxes`나 `--key-mode floodfill`로 지킵니다.
 - 걷기·대기는 발 접지선(세로)과 머리 중심(가로)으로 프레임을 맞춥니다. 공격 등은 `--motion attack`으로 원래 움직임을 둡니다.
 - 시트 하나에 배율 하나입니다. 회복 프레임 높이 맞춤은 `--match-height 열`로만 합니다.
 - 기본은 손실 WebP(q85)입니다. 투명 픽셀 RGB=0은 `--lossless`에서만 보장합니다.
@@ -83,6 +94,11 @@ natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
 - 테두리가 대부분 키색이면 투명한 곳이 있어도 배경으로 지웁니다. 이때는 `key_cut_with_clear_pixels`로 알립니다.
   가장자리에 꽉 차게 잘린 초록·마젠타 그림이 여기에 걸릴 수 있으니 `--key transparent`를 주세요.
 - 배경색과 비슷한 색의 옷은 일부가 지워질 수 있습니다. `strip.png`를 확인하세요.
+- 48px 별 마크의 2K 위치는 gemini-watermark-remover 릴리스에 적힌 크기에서만 새로 경고합니다. 그 밖의 크기와, 1K 크기의
+  여백 96px 마크는 놓치거나 `watermark_candidate`로만 알릴 수 있습니다.
+- 별 마크 진하기가 다른 변형은 지우면 흔적이 남을 수 있습니다(진하기 탐색 없음).
+- 초록·마젠타 배경 위의 반투명 이펙트는 불투명하게 남습니다. 투명 PNG로 받으세요.
+- `--remove-mark`는 마크 아래에 그림이 있으면 몇 px 어긋난 자리를 지울 수 있습니다(`mark_overlaps_art` 확인).
 - v2 항목(`prompt`, `merge`)은 없습니다.
 
 ## 라이선스

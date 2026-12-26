@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import io
 import json
+import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 from scipy import ndimage
 
-from . import anchor, chroma, inputs, limits, manifest, pack, preview, qa, segment, watermark
+from . import anchor, chroma, inputs, limits, manifest, override, pack, preview, qa, segment, watermark
 from .report import NatjangError, finding, status_of
 
 DIRECTIONS_8 = ["S", "SW", "W", "NW", "N", "NE", "E", "SE"]
@@ -34,6 +37,16 @@ class Options:
     fade_warn: float | None = None
     quality: int = 85
     lossless: bool = False
+    key_mode: str = "holes"
+    hole_threshold: float | None = None
+    hole_min_px: int | None = None
+    despill: str = "conservative"
+    overrides: dict = field(default_factory=dict)  # input name -> override.Override
+    min_cc_px: int | None = None
+    baseline_align: str | None = None
+    keyed_png: bool = False
+    frames_png: bool = False
+    max_bytes: int | None = None
 
 
 @dataclass
@@ -44,6 +57,8 @@ class Sheet:
     rows: int = 0
     directions: list | None = None
     placement: anchor.Placement | None = None
+    keyed: np.ndarray | None = None  # the whole sheet at source size, backdrop removed
+    marks: list = field(default_factory=list)  # {"kind", "box"} of removed marks and holes, source px
 
 
 def safe_stem(name: str) -> str:
@@ -63,10 +78,48 @@ def _background(rgba: np.ndarray, option: str) -> chroma.Background:
     return chroma.Background(option, np.array(chroma.KEYS[option], np.float32) if estimated is None else estimated)
 
 
-def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, source_format: str):
-    """Return (keyed sheet, mark info, footprint, findings)."""
+def _keying(rgba: np.ndarray, name: str, options: Options) -> chroma.Keying:
+    keying = chroma.Keying(options.key_mode, options.hole_threshold, options.hole_min_px, options.despill)
+    if name in options.overrides:
+        chosen = options.overrides[name]
+        keying.protect, keying.remove = override.masks(chosen, rgba)
+        keying.seeds = chosen.extra_seeds
+    return keying
+
+
+def _hole_report(item: dict, cut: chroma.Cut) -> list[dict]:
+    """Say what was cleared inside the figures: from the colour alone, a gap and a gem look the same."""
+    most = int(limits.HOLES_LISTED.value)
+
+    def summary(holes: list) -> dict:
+        return {"count": len(holes), "pixels": sum(h["pixels"] for h in holes), "boxes": holes[:most]}
+
+    def text(holes: list) -> str:
+        return f"{len(holes)}곳({sum(h['pixels'] for h in holes)}화소)" \
+            + (f", 목록에는 큰 것부터 {most}곳만 있음" if len(holes) > most else "")
+
+    findings = []
+    item["holes_removed"] = summary(cut.removed)
+    if cut.removed:
+        findings.append(finding(
+            "holes_removed", f"그림에 둘러싸인 배경색 영역을 지웠습니다: {text(cut.removed)}.", level="note",
+            value={k: item["holes_removed"][k] for k in ("count", "pixels")},
+            next_action="items[].holes_removed.boxes 자리를 원본과 비교하세요. 팔 사이 틈이면 맞고, 보석·잎 같은 그림이면 "
+                        "--mask-override 의 protect_boxes 로 그 자리를 지키거나 --key-mode floodfill 을 쓰세요."))
+    if cut.kept:
+        item["holes_kept"] = summary(cut.kept)
+        findings.append(finding(
+            "holes_kept", f"그림에 둘러싸인 배경색 영역을 남겼습니다: {text(cut.kept)}.", level="note",
+            value={k: item["holes_kept"][k] for k in ("count", "pixels")},
+            next_action="items[].holes_kept.boxes 자리가 팔 사이 틈이면 --mask-override 의 extra_seeds 로 지우거나 --hole-min-px 를 낮추세요."))
+    return findings
+
+
+def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, source_format: str,
+               keying: chroma.Keying | None = None):
+    """Return (cut sheet, mark info, footprint, findings)."""
     mark = watermark.find(rgba)
-    keyed = chroma.key_out(rgba, background)
+    keyed = chroma.cut(rgba, background, keying)
     short_side = min(rgba.shape[:2])
     small = short_side < limits.MARK_MIN_SIDE.value  # no listed Gemini output is this small
     if mark is None or small:
@@ -84,8 +137,8 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
     restored = watermark.unblend(rgba, mark)
     uncertain = remove and mark.score < limits.MARK_SNAP.value  # removing a false match damages art
     remove = remove and not uncertain
-    keyed_restored = chroma.key_out(restored, background)
-    art = segment.art_mask(keyed_restored)
+    keyed_restored = chroma.cut(restored, background, keying)
+    art = segment.art_mask(keyed_restored.rgba)
     # art under the mark: solid pixels inside it that continue outside it
     grown = ndimage.binary_dilation(mask, structure=chroma.EIGHT, iterations=2)
     labels, _ = ndimage.label(art, structure=chroma.EIGHT)
@@ -153,13 +206,21 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
             f"투명 여백 안의 네모난 {colour_names[background.kind]} 판을 배경으로 보고 지웠습니다.",
             limit=limits.KEY_MIN_SHARE, next_action="그 판이 그림이면 --key transparent 를 주세요."))
 
-    keyed, mark, mark_mask, mark_findings = _watermark(
-        loaded.rgba, background, options.remove_mark, loaded.info["format"])
-    findings += mark_findings
+    keying = _keying(loaded.rgba, loaded.name, options)
+    cut, mark, mark_mask, mark_findings = _watermark(
+        loaded.rgba, background, options.remove_mark, loaded.info["format"], keying)
+    keyed = cut.rgba
+    findings += mark_findings + _hole_report(item, cut)
+    if loaded.name in options.overrides:
+        item["mask_override"] = {"protected_px": int(keying.protect.sum()), "removed_px": int(keying.remove.sum()),
+                                 "seeded_px": cut.seeded}
     detected_mark = mark is not None and "removed" in mark
     item["watermark"] = mark if detected_mark else None
     item["watermark_candidate"] = None if detected_mark else mark
     item["watermark_removed"] = bool(detected_mark and mark["removed"])
+    marks = [{"kind": "hole_removed", "box": hole["box"]} for hole in cut.removed]
+    if item["watermark_removed"]:
+        marks.insert(0, {"kind": "mark_removed", "box": mark["box"]})
 
     art = segment.art_mask(keyed)
     if mark_mask is not None:
@@ -203,6 +264,16 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
 
     frames, split_findings = segment.split(keyed, cols, rows, expected=options.frames, ignore=mark_mask)
     findings += split_findings
+    if options.min_cc_px is not None:
+        cleaned = [segment.drop_specks(frame, options.min_cc_px) for frame in frames]
+        frames = [frame for frame, _, _ in cleaned]
+        pieces, pixels = sum(n for _, n, _ in cleaned), sum(n for _, _, n in cleaned)
+        item["specks_removed"] = {"count": pieces, "pixels": pixels}
+        if pieces:
+            findings.append(finding(
+                "specks_removed", f"{options.min_cc_px}px보다 작은 조각 {pieces}개({pixels}화소)를 지웠습니다.", level="note",
+                value={**item["specks_removed"], "min_cc_px": options.min_cc_px},
+                next_action="strip.png에서 반짝이나 파편 같은 이펙트가 지워지지 않았는지 확인하세요."))
 
     crowded = {f"r{f.row}c{f.col}": n for f in frames if (n := segment.pose_blobs(f.mask)) > 1}
     if crowded:
@@ -226,12 +297,12 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
                                     next_action="잘린 부분이 없는지 원본을 확인하세요."))
 
     if background.kind in chroma.KEYS:
-        fringe = chroma.fringe_share(keyed, background.kind)
+        fringe = chroma.fringe_share(keyed, background.kind, keying.protect)
         item["chroma_fringe"] = round(fringe, 5)
         if fringe > limits.FRINGE_SHARE.value:
             findings.append(finding("chroma_fringe", "가장자리에 배경색이 남아 있습니다.", value=round(fringe, 5),
                                     limit=limits.FRINGE_SHARE, next_action="strip.png 가장자리를 확인하세요."))
-        material = chroma.key_like_material(keyed, background.kind)
+        material = chroma.key_like_material(keyed, background.kind, keying.protect)
         if material > limits.KEY_MATERIAL_SHARE.value:
             findings.append(finding(
                 "key_coloured_art", "그림 안에 배경색과 비슷한 색이 있습니다. 일부가 지워졌을 수 있습니다.",
@@ -279,7 +350,9 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     if options.match_height is not None:
         measured = anchor.match_height(measured, options.match_height, options.anchor_x, cell[0])
 
-    placement = anchor.place(measured, cell, out_cell, options.motion, options.padding)
+    align = anchor.alignment(options.motion, options.baseline_align)
+    item["baseline_align"] = align
+    placement = anchor.place(measured, cell, out_cell, options.motion, options.padding, align)
     item["scale"] = round(placement.scale, 6)
     item["out_cell"] = list(out_cell)
     gone = [f"r{r}c{c}" for (r, c), value in sorted(placement.cells.items()) if not value[..., 3].any()]
@@ -304,20 +377,73 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
             row_findings.append(finding(
                 "stride_unjudged", f"{name}행: 왼발·오른발이 바뀌었는지 판별하지 못했습니다. 판정에는 넣지 않았습니다.",
                 level="note", next_action="strip.png에서 0번과 2번 접지의 앞다리를 눈으로 확인하세요."))
-        if options.motion in anchor.ALIGNED_MOTIONS:
+        if options.motion in anchor.ALIGNED_MOTIONS and align != "center":
             grounds = [m.by for m in row_items]
             jitter = (max(grounds) - min(grounds)) * placement.scale / qa.DPR
             report["baseline_range_game_px"] = round(jitter, 2)
             if jitter > limits.BASELINE_GAME_PX.value:
                 report["warn"] = True
                 row_findings.append(finding(
-                    "baseline_jitter", f"{name}행: 원본에서 발 접지선이 흔들립니다. 정렬해 맞췄습니다.",
+                    "baseline_jitter", f"{name}행: 원본에서 발 접지선이 흔들립니다. "
+                    + ("정렬해 맞췄습니다." if align == "bottom" else "--baseline-align row 라서 그대로 두었습니다."),
                     value=round(jitter, 2), limit=limits.BASELINE_GAME_PX,
                     next_action="의도한 점프라면 --motion other 를 쓰세요."))
         rows_report[name] = report
         findings += row_findings
     item["rows"] = rows_report
-    return Sheet(item, findings, cols, rows, directions, placement)
+    return Sheet(item, findings, cols, rows, directions, placement, keyed, marks)
+
+
+def _png(rgba: np.ndarray) -> bytes:
+    buffer = io.BytesIO()
+    Image.fromarray(rgba).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def _frame_files(sheet: Sheet, stem: str, options: Options) -> dict[str, bytes]:
+    """Every output frame cropped to what is drawn, and <stem>.frames.json."""
+    placement, folder = sheet.placement, f"{stem}_frames"
+    width, height = sheet.item["size"]
+    xs, ys = segment.edges(width, sheet.cols), segment.edges(height, sheet.rows)
+    files, frames = {}, []
+    for (r, c), cell in sorted(placement.cells.items()):
+        py, px = np.nonzero(cell[..., 3])
+        if not len(py):
+            continue
+        ox, oy = int(px.min()), int(py.min())
+        w, h = int(px.max()) + 1 - ox, int(py.max()) + 1 - oy
+        regions = []
+        for mark in sheet.marks:
+            x, y, *size = mark["box"]
+            x0, y0, x1, y1 = placement.moves[(r, c)]([x - xs[c], y - ys[r], *size])
+            x0, y0 = max(0, math.floor(x0) - ox), max(0, math.floor(y0) - oy)
+            x1, y1 = min(w, math.ceil(x1) - ox), min(h, math.ceil(y1) - oy)
+            if x0 < x1 and y0 < y1:
+                regions.append({"kind": mark["kind"], "box": [x0, y0, x1 - x0, y1 - y0]})
+        direction = sheet.directions[r]
+        name = f"{safe_stem(direction)}_{c}.png"
+        files[f"{folder}/{name}"] = _png(cell[oy:oy + h, ox:ox + w])
+        frames.append({"file": name, "name": f"{stem}/{direction}/{c}", "group": f"{stem}/{direction}", "index": c,
+                       "ow": placement.out_cell[0], "oh": placement.out_cell[1], "ox": ox, "oy": oy, "w": w, "h": h,
+                       "ax": round(placement.ax - ox, 2), "by": round(placement.by - oy, 2), "regions": regions})
+    expected = sheet.cols * sheet.rows if options.frames is None else options.frames
+    missing = [f"{stem}/{sheet.directions[r]}/{c}" for r, c in
+               (divmod(i, sheet.cols) for i in range(min(expected, sheet.cols * sheet.rows)))
+               if (r, c) not in placement.cells or not placement.cells[(r, c)][..., 3].any()]
+    index = manifest.frames_index(stem, folder, frames, options.fps, options.motion, missing)
+    files[f"{stem}.frames.json"] = json.dumps(index, ensure_ascii=False, indent=2).encode()
+    return files
+
+
+def metrics(item: dict) -> dict:
+    """The numbers an agent compares between runs, in one flat place. None = not measured."""
+    holes = item.get("holes_removed") or {}
+    return {"key_color": item.get("chroma"), "key_estimate": item.get("key_estimate"),
+            "holes_removed": holes.get("count"), "holes_removed_px": holes.get("pixels"),
+            "chroma_fringe": item.get("chroma_fringe"),
+            "alpha0_rgb_nonzero": item.get("webp", {}).get("alpha0_rgb_nonzero"),
+            "watermark_detected": item.get("watermark") is not None,
+            "watermark_removed": item.get("watermark_removed", False)}
 
 
 def render(sheet: Sheet, stem: str, options: Options, *, packed: bool) -> dict[str, bytes]:
@@ -354,8 +480,24 @@ def render(sheet: Sheet, stem: str, options: Options, *, packed: bool) -> dict[s
                                       value=stats["alpha0_rgb_nonzero"]))
     files[f"{stem}.webp"] = data
     entry = manifest.sheet_entry(f"{stem}.webp", size, sheet.cols, sheet.rows, placement.out_cell,
-                                 sheet.directions, placement, options.fps, options.padding, options.motion)
+                                 sheet.directions, placement, options.fps, options.padding, options.motion,
+                                 options.baseline_align)
     entry["previews"] = previews
+    if options.max_bytes is not None and len(data) > options.max_bytes:
+        sheet.findings.append(finding(
+            "output_over_max_bytes", f"시트가 {len(data)}바이트로 --max-bytes {options.max_bytes}를 넘습니다.",
+            value={"bytes": len(data), "max_bytes": options.max_bytes},
+            next_action="--lossless 를 빼거나, 작은 프리셋을 쓰거나, 시트를 나누세요."))
+    extra: dict[str, bytes] = {}
+    if options.keyed_png:
+        extra[f"{stem}_keyed.png"] = _png(sheet.keyed)
+        item["keyed_png"] = f"{stem}_keyed.png"
+    if options.frames_png:
+        extra |= _frame_files(sheet, stem, options)
+        item["frames_json"] = f"{stem}.frames.json"
+    if extra:
+        entry["extra_files"] = list(extra)  # so that --force can take them away again
+        files |= extra
     files[f"{stem}.meta.json"] = json.dumps(entry, ensure_ascii=False, indent=2).encode()
     item.update(output=f"{stem}.webp", output_size=list(size), bytes_after=len(data), webp=stats,
                 **pack.memory_report(*size))
