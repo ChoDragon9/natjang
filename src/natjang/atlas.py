@@ -810,6 +810,19 @@ def load_pages(data: dict, folder: Path) -> tuple[list[tuple[Path, bytes, np.nda
     return pages, found
 
 
+def measure_pages(data: dict, pages: list, gutter: int, max_bytes: int | None = None) -> tuple[list[dict], list[dict]]:
+    """What is wrong with the loaded pages of a structurally sound manifest (--check and preview)."""
+    items, found = [], []
+    for i, (_, blob, rgba) in enumerate(pages):
+        mine = {n: s for n, s in data["sprites"].items() if s["atlas"] == i}
+        item, more = page_report(data["atlases"][i]["file"], blob, rgba, mine, gutter, max_bytes, None, False)
+        more += [{**_empty_sprite(n), "file": item["file"]} for n, s in mine.items()
+                 if not rgba[s["y"]:s["y"] + s["h"], s["x"]:s["x"] + s["w"], 3].any()]
+        items.append({**item, "status": report.status_of(more)})
+        found += more
+    return items, found
+
+
 def check(path: Path, *, gutter: int | None = None, max_bytes: int | None = None) -> dict:
     data = read_manifest(path)
     found = structure(data)
@@ -817,14 +830,7 @@ def check(path: Path, *, gutter: int | None = None, max_bytes: int | None = None
     if not found:
         pages, found = load_pages(data, path.parent)
     if not found:
-        for i, (file, blob, rgba) in enumerate(pages):
-            mine = {n: s for n, s in data["sprites"].items() if s["atlas"] == i}
-            item, more = page_report(data["atlases"][i]["file"], blob, rgba, mine,
-                                     data["gutter"] if gutter is None else gutter, max_bytes, None, False)
-            more += [{**_empty_sprite(n), "file": item["file"]} for n, s in mine.items()
-                     if not rgba[s["y"]:s["y"] + s["h"], s["x"]:s["x"] + s["w"], 3].any()]
-            items.append({**item, "status": report.status_of(more)})
-            found += more
+        items, found = measure_pages(data, pages, data["gutter"] if gutter is None else gutter, max_bytes)
     if not items:
         items = [{"file": path.name, "status": report.status_of(found)}]
         return payload_of("pack", items, found, [], manifest=str(path))

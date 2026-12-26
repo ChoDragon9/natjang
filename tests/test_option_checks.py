@@ -120,3 +120,29 @@ def test_a_sheet_that_falls_out_of_the_manifest_is_said(run, capsys, tmp_path):
     assert [(w["code"], w["file"]) for w in warnings] == [("manifest_sheet_dropped", meta["file"])]
     capsys.readouterr()
     assert main(["manifest", str(folder), "--json"]) == 0  # said once: the new list no longer has it
+
+
+def _packed(run, capsys, tmp_path):
+    folder, _, _ = _built(run)
+    out = tmp_path / "pk" / "atlas.png"
+    assert main(["pack", str(next(folder.glob("*_strip.png"))), "--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+    return out, out.with_suffix(".json")
+
+
+def _preview(capsys, tmp_path, atlas, listing):
+    capsys.readouterr()
+    code = main(["preview", str(atlas), "--manifest", str(listing), "--out", str(tmp_path / "look.png"), "--force", "--json"])
+    return code, {w["code"] for w in json.loads(capsys.readouterr().out)["warnings"]}
+
+
+def test_preview_says_wrong_coordinates(run, capsys, tmp_path):
+    atlas, listing = _packed(run, capsys, tmp_path)
+    assert _preview(capsys, tmp_path, atlas, listing)[0] == 0
+    data = json.loads(listing.read_text())
+    sprite = next(iter(data["sprites"].values()))
+    sprite["w"] //= 2
+    listing.write_text(json.dumps(data))
+    code, codes = _preview(capsys, tmp_path, atlas, listing)
+    assert code == 4 and "pixels_outside_sprites" in codes
+    assert (tmp_path / "look.png").is_file()

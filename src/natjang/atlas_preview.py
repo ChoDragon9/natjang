@@ -233,6 +233,8 @@ def run(args) -> dict:
     if image.resolve() not in {path.resolve() for path, _, _ in loaded}:
         raise NatjangError("not_in_manifest", f"{image.name} 은 {source.name} 에 적힌 아틀라스가 아닙니다.",
                            "같은 pack 실행의 아틀라스와 manifest를 주세요.")
+    # the pictures are still drawn (they help to see what is wrong), but wrong coordinates are not a pass
+    findings += [f for f in atlas.measure_pages(data, loaded, data["gutter"])[1] if f["level"] == "fail"]
     pages, sprites, animations = [rgba for _, _, rgba in loaded], data["sprites"], data["animations"]
 
     def beside(tag):
