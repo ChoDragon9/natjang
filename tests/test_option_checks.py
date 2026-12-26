@@ -1,5 +1,7 @@
 """Options that used to do nothing, or the wrong thing, without saying so."""
 
+import json
+
 import pytest
 
 import synth
@@ -66,3 +68,19 @@ def test_zoom_label_keeps_the_end_of_a_long_name():
     two = _label("12 edge ", "characters/villager/walk_down/frame_02", 36)
     assert len(one) <= 36 and one != two and one.endswith("frame_01")
     assert _label("1 edge ", "hero", 36) == "1 edge hero"
+
+
+def _with_seed(run, tmp_path, x, y):
+    chosen = tmp_path / f"seed{x}_{y}.json"
+    chosen.write_text(json.dumps({"extra_seeds": [[x, y]]}))
+    one = synth.sheet([[synth.character(1)]])
+    return run(one, "--grid", "1x1", "--mask-override", str(chosen))
+
+
+def test_a_seed_on_the_art_is_a_warning(run, tmp_path):
+    result = _with_seed(run, tmp_path, 128, 130)  # the middle of the blue body
+    assert "seed_on_art" in result.codes and result.code == 3
+
+
+def test_a_seed_on_the_backdrop_is_not(run, tmp_path):
+    assert "seed_on_art" not in _with_seed(run, tmp_path, 5, 5).codes

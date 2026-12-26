@@ -641,7 +641,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         item["mask_override"] = {"protected_px": int(keying.protect.sum()), "removed_px": int(keying.remove.sum()),
                                  "seeded_px": cut.seeded, "seeds": cut.seeds,
                                  "protected_backdrop_px": cut.protected_backdrop}
-        findings += _seed_notes(cut.seeds)
+        findings += _seed_notes(cut.seeds, background.kind)
         if cut.protected_backdrop:
             findings.append(finding(
                 "backdrop_in_protect_box",
@@ -887,9 +887,18 @@ def _drawn(cell: np.ndarray) -> tuple[int, int, int, int] | None:
     return left, top, int(xs.max()) + 1 - left, int(ys.max()) + 1 - top
 
 
-def _seed_notes(seeds: list) -> list[dict]:
-    """A seed that did next to nothing, or could not be held to the backdrop, is said."""
+def _seed_notes(seeds: list, kind: str) -> list[dict]:
+    """A seed that did next to nothing, could not be held to the backdrop, or cleared art, is said."""
     notes = []
+    onto = [s for s in seeds if kind in chroma.KEYS and not s["key_coloured"] and not s.get("leans_slightly")
+            and s["removed_px"] >= limits.POCKET_MIN_AREA.value]
+    if onto:
+        notes.append(finding(
+            "seed_on_art",
+            f"extra_seeds {[s['at'] for s in onto][:5]}: 배경색이 아닌 화소에 놓여 비슷한 색 "
+            f"{sum(s['removed_px'] for s in onto)}화소를 지웠습니다. 그림이 지워졌을 수 있습니다.",
+            value=sum(s["removed_px"] for s in onto),
+            next_action="strip.png에서 빠진 곳을 확인하세요. 일부러 지운 것이면 그대로 쓰고, 아니면 씨앗을 배경 화소로 옮기거나 빼세요."))
     small = [s["at"] for s in seeds if s["removed_px"] < limits.POCKET_MIN_AREA.value]
     if small:
         notes.append(finding(

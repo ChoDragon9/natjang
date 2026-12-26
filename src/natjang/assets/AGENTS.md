@@ -34,7 +34,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 - `extra_seeds`는 그 화소와 비슷한 색(RGB 거리 48)으로 이어진 곳을 지웁니다. 씨앗 화소나 둘레(5x5 중앙값)가 배경색을 띠면 배경색을 띤 이웃만 지웁니다.
   약하게만 띠면 `seed_not_held`, 거의 못 지우면 `seed_took_little` 참고가 붙습니다.
   `items[].mask_override.seeds[]`에서 씨앗마다 `removed_px`(지운 화소), `spared_px`(색은 비슷하지만 배경색이 아니거나 그 너머라
-  남긴 화소), `key_coloured`를 보세요. `key_coloured: false`면 그림까지 번질 수 있습니다. 씨앗으로 지운 양은 `holes_removed`에
+  남긴 화소), `key_coloured`를 보세요. 초록·마젠타 배경에서 `key_coloured: false`인 씨앗이 화소를 지우면 `seed_on_art`(경고)가 붙습니다. 씨앗으로 지운 양은 `holes_removed`에
   들어가지 않고 `metrics.seeded_px`에 따로 있습니다.
 - `holes_removed`, `holes_kept`, `key_leftover`의 `boxes[]`는 `box`가 원본 화소, `out`이 결과 시트(`.webp`, `strip.png`) 화소입니다.
   `out`이 비면 결과에 그 자리가 없는 것입니다. 큰 것부터 20곳만 적으니 전부 필요하면 `--all-boxes`를 주세요.
