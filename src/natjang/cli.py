@@ -65,10 +65,10 @@ def _key_colour(text: str) -> str:
     return names[text.lower()]
 
 
-def _mark_choice(text: str) -> bool:
+def _mark_choice(text: str) -> bool | None:
     if text not in ("auto", "gemini", "off"):
         raise argparse.ArgumentTypeError(f"auto, gemini, off 중 하나여야 합니다: {text}")
-    return text != "off"
+    return None if text == "off" else True  # None: said off, unlike not said at all
 
 
 def build_parser() -> Parser:
@@ -141,7 +141,7 @@ def build_parser() -> Parser:
     mark.add_argument("--remove-watermark", dest="remove_mark", type=_mark_choice, default=False,
                       metavar="auto|gemini|off", help="auto와 gemini는 --remove-mark 와 같음")
     process.add_argument("--trust-mark-spot", action="store_true",
-                         help="손대지 않은 제미나이 출력이면, 별 자리를 잰 크기에서는 점수가 낮아도 그 자리의 별을 지움")
+                         help="손대지 않은 제미나이 출력이면: --remove-mark 를 켜고, 별 자리를 잰 크기에서는 점수가 낮아도 그 자리의 별을 지움")
     process.add_argument("--keyed-png", action="store_true", help="배경만 지운 원본 크기 PNG도 저장")
     process.add_argument("--keyed-png-only", action="store_true",
                          help="배경만 지운 원본 크기 PNG만 저장 (시트·strip·GIF·manifest 없음, 검사는 그대로)")
@@ -172,7 +172,7 @@ def _options(args) -> pipeline.Options:
         grid=args.grid, frames=args.frames, motion=args.motion, cadence=args.cadence, key=args.key,
         preset=args.preset, cell=args.cell, padding=args.padding, anchor_x=args.anchor_x,
         match_height=args.match_height, directions=args.directions, fps=args.fps, fade_warn=args.fade_warn,
-        remove_mark=getattr(args, "remove_mark", False) or getattr(args, "trust_mark_spot", False),
+        remove_mark=bool(getattr(args, "remove_mark", False)) or getattr(args, "trust_mark_spot", False),
         trust_mark_spot=getattr(args, "trust_mark_spot", False), quality=getattr(args, "q", 85),
         lossless=getattr(args, "lossless", False), key_mode=args.key_mode, hole_threshold=args.hole_threshold,
         hole_min_px=args.hole_min_px, despill=args.despill, min_cc_px=args.min_cc_px,
@@ -190,6 +190,8 @@ _UNUSED = {"parts": {"motion": "walk", "cadence": "contact", "preset": "char", "
 
 def _conflict(args) -> str | None:
     """Options that --parts or --keyed-png-only would silently ignore."""
+    if getattr(args, "trust_mark_spot", False) and args.remove_mark is None:
+        return "--trust-mark-spot 는 별을 지우는 옵션이라 --remove-watermark off 와 함께 쓸 수 없습니다"
     if getattr(args, "rects", None) is not None and getattr(args, "keyed_png_only", False):
         return "--rects 는 파츠 PNG와 목록도 쓰므로 --keyed-png-only 와 함께 쓸 수 없습니다"
     sheet_only = ("frames_png", "max_bytes", "lossless", "cell")

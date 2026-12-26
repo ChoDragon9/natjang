@@ -52,7 +52,7 @@ def test_a_faint_match_at_the_measured_spot_is_said_and_left(run, hidden):
     result = run(hidden[1], "--grid", "1x1", "--remove-mark")
     note = next(w for w in result.payload["warnings"] if w["code"] == "mark_possible")
     assert note["level"] == "note" and result.item["watermark_removed"] is False
-    assert result.item["watermark_candidate"]["box"] == [1008, 720, 48, 48]
+    assert note["value"]["box"] == [1008, 720, 48, 48]
 
 
 def test_trusting_the_spot_removes_it_and_restores_the_art(run, hidden):
@@ -106,3 +106,51 @@ def test_leftover_between_the_levels_is_listed_and_said_after_cleaning(run):
 def test_tint_below_the_soft_level_is_not_listed(run):
     result = run(_tinted((110, 80, 110)), "--grid", "1x1", "--clean-gaps")  # magenta by 30
     assert "key_leftover_soft" not in result.item and "key_leftover_soft" not in result.codes
+
+
+def plate(colour=(200, 190, 180)):
+    """Light art over the whole spot: it could hold a star, but no outline lifts off."""
+    image = busy()
+    ImageDraw.Draw(image).rectangle([980, 690, 1090, 790], fill=colour)
+    return image
+
+
+def test_light_art_with_no_outline_is_not_burnt_and_the_empty_spot_is_said(run):
+    image = plate()
+    assert score(image) is not None and not score(image)[1]  # the outline check is what protects it
+    result = run(image, "--grid", "1x1", "--trust-mark-spot", "--keyed-png")
+    assert not result.item["watermark_removed"] and "mark_spot_empty" in result.codes
+    assert (keyed(result) == keyed(run(image, "--grid", "1x1", "--keyed-png"))).all()
+
+
+def test_one_star_on_star_like_art_is_taken_off_once(run):
+    clean = plate((170, 150, 130))
+    ImageDraw.Draw(clean).ellipse([1024, 736, 1040, 752], fill=(230, 210, 190))
+    marked, _ = synth.add_mark(clean, "v2", 48, 1008, 720)
+    result = run(marked, "--grid", "1x1", "--trust-mark-spot", "--keyed-png")
+    assert result.item["watermark"]["passes"] == 1
+    want = keyed(run(clean, "--grid", "1x1", "--keyed-png"))
+    assert np.abs(keyed(result) - want)[720:768, 1008:1056].max() <= 3
+
+
+def test_a_clear_star_is_not_pushed_to_the_riskier_option(run):
+    marked, _ = synth.add_mark(busy(), "v2", 48, 1008, 720)
+    found = next(w for w in run(marked, "--grid", "1x1").payload["warnings"] if w["code"] == "gemini_mark")
+    assert "--trust-mark-spot" not in found["next_action"]
+
+
+def test_turning_removal_off_and_trusting_the_spot_is_refused(run):
+    with pytest.raises(SystemExit) as stop:
+        run(busy(), "--remove-watermark", "off", "--trust-mark-spot")
+    assert stop.value.code == 2
+
+
+def test_strong_leftover_is_not_counted_as_soft_and_a_seed_also_asks_for_the_note(run, tmp_path):
+    image = _tinted((170, 70, 170))  # magenta by 100: the strong level
+    assert "key_leftover_soft" not in run(image, "--grid", "1x1", "--clean-gaps").item
+    soft = _tinted((140, 80, 140))
+    ImageDraw.Draw(soft).rectangle([150, 150, 159, 159], fill=synth.MAGENTA)
+    override = tmp_path / "m.json"
+    override.write_text('{"extra_seeds": [[155, 155]]}')
+    result = run(soft, "--grid", "1x1", "--mask-override", str(override))
+    assert "key_leftover_soft" in result.codes

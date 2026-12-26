@@ -192,6 +192,16 @@ def remove(rgba: np.ndarray, mark: Mark, recorded: int = 1) -> tuple[np.ndarray,
     return tries[passes], passes
 
 
+def remove_trusted(rgba: np.ndarray, mark: Mark) -> tuple[np.ndarray, int]:
+    """Without a record the number of stars is unknown. Undo another only while the result so far can
+    still hold one and still has an outline that lifts off: choosing by how star-like the patch looks
+    takes a second star off star-shaped art and burns a dark one into it."""
+    out, passes = unblend(rgba, mark), 1
+    while passes < int(limits.MARK_PASSES.value) and carries(out, mark) and comes_off(out, mark):
+        out, passes = unblend(out, mark), passes + 1
+    return out, passes
+
+
 def find(rgba: np.ndarray) -> Mark | None:
     """A mark at a position the Gemini app is reported to use (S25, S53, S55, S60). This one may warn."""
     height, width = rgba.shape[:2]

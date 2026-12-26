@@ -233,6 +233,10 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
                     "process --trust-mark-spot 으로 지웁니다.")] if lifted and not (told or trusted) \
         and spot.score < limits.MARK_SCORE.value else []
     wide, high = rgba.shape[1], rgba.shape[0]
+    if trust and (wide, high) in watermark.MEASURED_SPOTS and not (told or trusted):
+        faint.append(finding(
+            "mark_spot_empty", "--trust-mark-spot: 별 자리에서 걷어 낼 별 윤곽을 찾지 못해 그 자리는 지우지 않았습니다.",
+            level="note", next_action="별이 눈에 보이면 손대지 않은 원본인지 확인하세요."))
     if trust and (wide, high) not in watermark.MEASURED_SPOTS:
         faint.append(finding(
             "mark_spot_unknown", f"--trust-mark-spot: {wide}x{high}은 별 자리를 잰 크기가 아니어서 "
@@ -246,7 +250,7 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
                         value={"marks_in_record": noted.marks},
                         next_action="오른쪽 아래를 눈으로 확인하세요.")] if noted and not small else []
         lost += faint
-        other = mark or (spot if faint and lifted else None) or watermark.find_elsewhere(rgba)
+        other = mark or watermark.find_elsewhere(rgba)
         if other is None:
             return keyed, None, None, lost, rgba
         candidate = {"box": other.box, "score": round(other.score, 3),
@@ -257,9 +261,8 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
                          next_action="잘라낸 조각이라면 원본 전체를 검수하세요.")] if mark else []
         return keyed, candidate, None, lost + notes, rgba
     mask = watermark.footprint(mark, rgba.shape[:2])
-    # without a record the number of stars is unknown: try what the pixels can hold
-    recorded = noted.marks if told else int(limits.MARK_PASSES.value) if trusted else 1
-    restored, passes = watermark.remove(rgba, mark, recorded)
+    restored, passes = watermark.remove_trusted(rgba, mark) if trusted \
+        else watermark.remove(rgba, mark, noted.marks if told else 1)
     # removing a false match damages art, unless the file itself says the star is there
     patch = np.s_[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size, 3]
     dark = watermark.too_dark(rgba, mark) if (rgba[patch] >= limits.OPAQUE_ALPHA.value).all() else None
@@ -282,6 +285,7 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
             "too_dark_share": None if dark is None else round(dark, 3)}
     if remove:
         info["passes"] = passes
+    offer = lifted and noted is None and mark.box == spot.box and mark.score < limits.MARK_SNAP.value
     findings = [finding(
         "gemini_mark_removed" if remove else "gemini_mark",
         "보이는 별 마크를 역계산으로 지웠습니다. strip.png에서 그 자리를 확인하세요." if remove
@@ -289,7 +293,7 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
         else "보이는 별 마크로 보이는 것이 있습니다. 그대로 두었습니다.",
         value=info, limit=limits.MARK_SCORE,
         next_action="" if remove else "그 자리를 눈으로 확인하세요. 별이 없으면 그대로 두세요." if impossible
-        else "손대지 않은 제미나이 파일이면 process --trust-mark-spot 으로 지웁니다." if lifted and mark.box == spot.box
+        else "손대지 않은 제미나이 파일이면 process --trust-mark-spot 으로 지웁니다." if offer
         else "원본이 손대지 않은 파일이면 process --remove-mark 를 쓰세요.")]
     if uncertain:
         findings.append(finding("mark_uncertain", "별 마크인지 확실하지 않아 지우지 않았습니다.",
@@ -297,7 +301,7 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
                                 limit=limits.MARK_SNAP if mark.score < limits.MARK_SNAP.value else None,
                                 next_action="strip.png에서 그 자리를 확인하세요."
                                 + (" 별이 맞고 손대지 않은 제미나이 파일이면 --trust-mark-spot 으로 지웁니다."
-                                   if lifted and mark.box == spot.box else "")))
+                                   if offer else "")))
     findings += [f for f in faint if f["code"] != "mark_possible" or mark.box != spot.box]
     if impossible and not (told or trusted):  # the numbers behind this are provisional: it is said beside the warning
         findings.append(finding(
