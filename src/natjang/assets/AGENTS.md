@@ -80,7 +80,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
   떨어진 무기·이펙트가 있는 정상 프레임도 이 경고를 받으니 `strip.png`로 가르세요. 경고가 없다고 파츠 시트가 아닌 것은 아닙니다.
 - `key_mismatch`는 `--key`가 실제 배경과 달라 아무것도 지우지 않았다는 뜻입니다. `--key`를 빼고 다시 실행하세요. 같이 나온 다른 경고는 믿지 마세요.
 - `anchor_x_ignored`는 지금 정렬에서 `--anchor-x`가 쓰이지 않는다는 뜻입니다. `--baseline-align bottom`을 함께 주거나 빼세요.
-- `key_cut_with_clear_pixels`는 투명한 곳이 있는 입력에서 키색을 지웠다는 뜻입니다. `strip.png`에서 빠진 곳을 확인하세요.
+- `manifest_sheet_dropped`는 전에 manifest에 있던 시트가 `*.meta.json` 이 없어 빠졌다는 뜻입니다. 사용자에게 알리세요.\n- `key_cut_with_clear_pixels`는 투명한 곳이 있는 입력에서 키색을 지웠다는 뜻입니다. `strip.png`에서 빠진 곳을 확인하세요.
 - `key_colour_kept`는 투명 입력의 초록·마젠타를 그림으로 보고 남겼다는 뜻입니다. 배경이 맞을 때만 `--key`를 주세요.
 - `rows.*.colour_l1_to_median`은 열 번호(0부터)별로, 그 행의 중앙값 색 분포와의 차이(0~2)입니다. 빈 칸과 불투명
   화소(알파 128 이상)가 없는 프레임은 빠지고, 남는 프레임이 3장 미만이거나 프레임끼리 겹치는 색이 없으면 값이 없습니다. 문턱이 없어 판정하지 않습니다. 몇 프레임만 눈에 띄게 크면 `strip.png`에서

@@ -6,6 +6,7 @@ import pytest
 
 import synth
 from natjang.atlas_preview import _label
+from natjang.cli import main
 
 
 def sheet(background=synth.GREEN):
@@ -84,3 +85,38 @@ def test_a_seed_on_the_art_is_a_warning(run, tmp_path):
 
 def test_a_seed_on_the_backdrop_is_not(run, tmp_path):
     assert "seed_on_art" not in _with_seed(run, tmp_path, 5, 5).codes
+
+
+def _built(run):
+    result = run(sheet(), "--grid", "4x4")
+    meta = next(result.out.glob("*.meta.json"))
+    return result.out, meta, json.loads(meta.read_text())
+
+
+@pytest.mark.parametrize("change", [
+    lambda m: m.update(frames="x"), lambda m: m.update(frames=[1]), lambda m: m.update(frames=[]),
+    lambda m: m.update(fps="10"), lambda m: m.update(size="abc"), lambda m: m.update(file=3),
+    lambda m: m["frames"][0].update(x="0"), lambda m: m["frames"][0].update(ax=None),
+    lambda m: m["frames"][0].update(w=0, ax=0), lambda m: m["frames"].append(m["frames"][0])])
+def test_a_bad_meta_fails_and_does_not_crash(run, capsys, change):
+    folder, path, meta = _built(run)
+    change(meta)
+    path.write_text(json.dumps(meta))
+    capsys.readouterr()
+    assert main(["manifest", str(folder), "--json"]) == 4
+    codes = {w["code"] for w in json.loads(capsys.readouterr().out)["warnings"]}
+    assert "manifest_invalid" in codes and codes <= {"manifest_invalid", "manifest_sheet_dropped"}  # no "internal"
+
+
+def test_a_sheet_that_falls_out_of_the_manifest_is_said(run, capsys, tmp_path):
+    folder, path, meta = _built(run)
+    other = tmp_path / "other.png"
+    synth.save(sheet(), other)
+    assert main(["process", str(other), "--out-dir", str(folder), "--grid", "4x4", "--json"]) == 0
+    path.unlink()
+    capsys.readouterr()
+    assert main(["manifest", str(folder), "--json"]) == 3
+    warnings = json.loads(capsys.readouterr().out)["warnings"]
+    assert [(w["code"], w["file"]) for w in warnings] == [("manifest_sheet_dropped", meta["file"])]
+    capsys.readouterr()
+    assert main(["manifest", str(folder), "--json"]) == 0  # said once: the new list no longer has it

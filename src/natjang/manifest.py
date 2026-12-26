@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from PIL import Image
@@ -15,6 +16,19 @@ SCHEMA = 1
 UNITS = "pixels from the cell's top-left"
 SHEET_KEYS = ("file", "size", "grid", "cell", "frames", "directions", "fps", "alpha", "anchor_units", "padding")
 FRAME_KEYS = ("name", "row", "col", "direction", "x", "y", "w", "h", "ax", "by", "bounce")
+
+
+def is_number(value) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an integer too large to be a number here
+        return False
+
+
+def is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def sheet_entry(file: str, size: tuple[int, int], cols: int, rows: int, cell: tuple[int, int],
@@ -54,30 +68,68 @@ def validate(manifest: dict, folder: Path) -> list[dict]:
         name = sheet.get("file")
         missing = [key for key in SHEET_KEYS if key not in sheet]
         if missing:
-            bad(f"필수 값이 없습니다: {', '.join(missing)}", name)
+            bad(f"필수 값이 없습니다: {', '.join(missing)}", str(name))
+            continue
+        frames, size = sheet["frames"], sheet["size"]
+        wrong = [key for key, good in (
+            ("file", isinstance(name, str) and name != ""),
+            ("size", isinstance(size, list) and len(size) == 2 and all(is_int(v) for v in size)),
+            ("fps", is_number(sheet["fps"])),
+            ("frames", isinstance(frames, list) and len(frames) > 0 and all(isinstance(f, dict) for f in frames)),
+        ) if not good]
+        if wrong:
+            bad(f"값의 형식이 다르거나 비어 있습니다: {', '.join(wrong)}", str(name))
             continue
         path = folder / name
         if Path(name).name != name or not path.is_file():
             bad("시트 파일이 없습니다.", name)
             continue
-        with Image.open(path) as image:
-            if list(image.size) != sheet["size"]:
-                bad(f"size가 실제 이미지 {list(image.size)}와 다릅니다.", name)
-        if not sheet["fps"] or sheet["fps"] <= 0:
+        try:
+            with Image.open(path) as image:
+                if list(image.size) != size:
+                    bad(f"size가 실제 이미지 {list(image.size)}와 다릅니다.", name)
+        except OSError:
+            bad("시트 파일을 그림으로 읽지 못합니다.", name)
+            continue
+        if sheet["fps"] <= 0:
             bad("fps가 0 이하입니다.", name)
-        frames = sheet["frames"]
         lacking = sorted({key for frame in frames for key in FRAME_KEYS if key not in frame})
         if lacking:
             bad(f"프레임 필수 값이 없습니다: {', '.join(lacking)}", name)
             continue
-        if frames and all(0 <= f["ax"] <= 1 and 0 <= f["by"] <= 1 for f in frames):
+        wrong = sorted({key for frame in frames for key in FRAME_KEYS if not (
+            isinstance(frame[key], str) if key in ("name", "direction")
+            else is_int(frame[key]) if key in ("row", "col", "x", "y", "w", "h")
+            else is_number(frame[key]))})
+        if wrong:
+            bad(f"프레임 값의 형식이 다릅니다: {', '.join(wrong)}", name)
+            continue
+        if len({f["name"] for f in frames}) != len(frames):
+            bad("프레임 이름이 겹칩니다.", name)
+        if all(0 <= f["ax"] <= 1 and 0 <= f["by"] <= 1 for f in frames):
             bad("ax/by가 0~1 비율로 보입니다. 화소 단위여야 합니다.", name)
         for frame in frames:
-            inside = (frame["x"] >= 0 and frame["y"] >= 0 and frame["x"] + frame["w"] <= sheet["size"][0]
-                      and frame["y"] + frame["h"] <= sheet["size"][1])
+            inside = (frame["w"] > 0 and frame["h"] > 0 and frame["x"] >= 0 and frame["y"] >= 0
+                      and frame["x"] + frame["w"] <= size[0] and frame["y"] + frame["h"] <= size[1])
             if not inside or not (0 <= frame["ax"] <= frame["w"] and 0 <= frame["by"] <= frame["h"]):
                 bad(f"{frame['name']}: 좌표가 범위를 벗어납니다.", name)
     return findings
+
+
+def dropped(previous: Path, manifest: dict, folder: Path) -> list[dict]:
+    """A sheet the last manifest listed, whose picture is still there, and that this one leaves out."""
+    try:
+        old = json.loads(previous.read_text(encoding="utf-8"))
+        if old["generator"] != GENERATOR:
+            return []
+        listed = {s["file"] for s in old["sheets"]}
+        gone = sorted(n for n in listed - {str(s.get("file")) for s in manifest["sheets"]}
+                      if Path(n).name == n and (folder / n).is_file())
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+    return [finding("manifest_sheet_dropped",
+                    "전에 있던 시트가 manifest에서 빠졌습니다. 그 시트의 *.meta.json 이 없습니다.", file=name,
+                    next_action="일부러 뺀 것이 아니면 그 시트를 process 로 다시 만드세요.") for name in gone]
 
 
 def build(metas: list[dict]) -> dict:

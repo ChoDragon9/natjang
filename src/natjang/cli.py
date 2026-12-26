@@ -325,7 +325,7 @@ def _write_manifest(out_dir: Path, protected: set[Path], force: bool) -> list[di
             path.unlink(missing_ok=True)
         return []
     data = manifest.build(metas)
-    findings = manifest.validate(data, out_dir)
+    findings = manifest.validate(data, out_dir) + manifest.dropped(path, data, out_dir)
     _write(out_dir, {"manifest.json": json.dumps(data, ensure_ascii=False, indent=2).encode()}, protected, True)
     return findings
 

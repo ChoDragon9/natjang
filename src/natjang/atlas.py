@@ -9,7 +9,6 @@ import argparse
 import io
 import json
 import unicodedata
-import math
 import os
 import re
 import tempfile
@@ -20,6 +19,7 @@ import numpy as np
 from PIL import Image
 
 from . import chroma, inputs, limits, manifest, report
+from .manifest import is_int, is_number
 from .limits import Limit
 from .report import NatjangError, finding
 
@@ -124,19 +124,6 @@ def payload_of(command: str, items: list[dict], findings: list[dict], outputs: l
 
 
 # ---------------------------------------------------------------- reading
-
-def is_number(value) -> bool:
-    if not isinstance(value, (int, float)) or isinstance(value, bool):
-        return False
-    try:
-        return math.isfinite(value)
-    except OverflowError:  # an integer too large to be a number here
-        return False
-
-
-def is_int(value) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
 
 def anchor_inside(s: dict) -> bool:
     """The anchor lies in the original, uncropped picture (half a pixel of rounding allowed)."""
