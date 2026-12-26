@@ -47,6 +47,8 @@ POCKET_MIN_AREA = Limit(16, "precedent", "agent-sprite-forge remove_enclosed_poc
 
 HOLES_LISTED = Limit(20, "provisional", "no source; only caps how many removed holes the JSON lists")
 
+SEED_WINDOW = Limit(5, "provisional", "no source; neighbourhood an extra seed's tint is read from; decides no verdict")
+
 # reported only: opaque pixels this far toward the key were listed and, on request, made see-through
 LEFTOVER_DOMINANCE = Limit(80.0, "provisional", "no source; set by looking at 16 real sheets")
 

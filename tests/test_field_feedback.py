@@ -203,3 +203,95 @@ def test_rename_map_is_not_for_check(tmp_path):
     with pytest.raises(SystemExit) as stop:
         main(["pack", "--check", "a.json", "--rename-map", "n.json"])
     assert stop.value.code == 2
+
+
+# ---------------------------------------------------------------- after review
+
+def _noisy_gap(shade, sigma, line=None):
+    image = Image.new("RGB", (256, 256), synth.GREEN)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([60, 40, 190, 220], fill=STEEL)
+    draw.rectangle([110, 100, 139, 119], fill=shade)
+    if line:
+        draw.line([115, 100, 115, 119], fill=line)
+    noise = np.random.default_rng(0).normal(0, sigma, (256, 256, 3))
+    inside = np.zeros((256, 256, 1))
+    inside[40:221, 60:191] = 1
+    return Image.fromarray(np.clip(np.array(image) + noise * inside, 0, 255).astype(np.uint8))
+
+
+@pytest.mark.parametrize("shade,sigma", [((14, 38, 16), 3), ((10, 40, 14), 6), ((18, 45, 20), 3)])
+def test_noise_does_not_decide_what_a_seed_takes(run, tmp_path, shade, sigma):
+    result = run(_noisy_gap(shade, sigma), "--grid", "1x1", "--keyed-png", "--mask-override",
+                 _override(tmp_path, {"extra_seeds": [[120, 110]]}))
+    keyed = _keyed(result)
+    assert (keyed[100:120, 110:140, 3] == 0).sum() >= 540        # 90% of the gap goes, not a speckled part of it
+    assert (keyed[45:95, 65:185, 3] == 255).all()                # and the dark art stays
+    assert result.item["mask_override"]["seeds"][0]["key_coloured"]
+
+
+def test_a_thin_grey_line_in_a_shaded_gap_stays(run, tmp_path):
+    result = run(_noisy_gap(SHADE, 0, line=(52, 50, 54)), "--grid", "1x1", "--keyed-png", "--mask-override",
+                 _override(tmp_path, {"extra_seeds": [[125, 110]]}))
+    assert (_keyed(result)[100:120, 115, 3] == 255).all()
+
+
+def test_a_seed_that_does_little_or_is_not_held_is_said(run, tmp_path):
+    dot = _shaded(shade=(70, 20, 20))
+    ImageDraw.Draw(dot).rectangle([150, 60, 152, 62], fill=(200, 40, 200))
+    little = run(dot, "--grid", "1x1", "--mask-override", _override(tmp_path, {"extra_seeds": [[151, 61]]}))
+    assert "seed_took_little" in little.codes and "seed_not_held" not in little.codes
+    loose = run(_shaded(), "--grid", "1x1", "--mask-override", _override(tmp_path, {"extra_seeds": [[70, 50]]}))
+    assert "seed_not_held" in loose.codes and loose.item["mask_override"]["seeds"][0]["leans_slightly"]
+
+
+def _crossing():
+    """The first frame's arm reaches over the grid line into the second cell."""
+    image = Image.new("RGB", (512, 256), synth.GREEN)
+    draw = ImageDraw.Draw(image)
+    for box in ([60, 60, 200, 220], [200, 70, 300, 110], [310, 60, 450, 220], [265, 180, 310, 190]):
+        draw.rectangle(box, fill=(150, 80, 40))
+    draw.rectangle([270, 80, 289, 99], fill=synth.GREEN)
+    return image
+
+
+def test_a_spot_on_crossing_art_is_listed_once_in_its_own_frame(run):
+    result = run(_crossing(), "--grid", "2x1", "--lossless")
+    spot, = result.item["holes_removed"]["boxes"]
+    assert spot["box"] == [270, 80, 20, 20]
+    (x, y, w, h), = spot["out"]
+    assert x + w <= result.item["out_cell"][0]  # frame 0's cell, not the empty place in frame 1's
+
+
+def test_a_leftover_on_a_dropped_speck_has_no_place(run):
+    image = Image.new("RGB", (256, 256), synth.GREEN)
+    draw = ImageDraw.Draw(image)
+    for box in ([60, 60, 200, 220], [20, 10, 58, 240], [20, 200, 70, 240]):
+        draw.rectangle(box, fill=(150, 80, 40))
+    draw.rectangle([80, 20, 95, 35], fill=(30, 150, 30))
+    result = run(image, "--grid", "1x1", "--lossless", "--min-cc-px", "400")
+    assert result.item["key_leftover"]["boxes"][0]["out"] == []
+
+
+@pytest.mark.parametrize("new,code", [("\ud800", "bad_rename_map"), ("a\nb", "bad_rename_map"), ("a\x00", "bad_rename_map"),
+                                      ("s/S", "duplicate_name")])
+def test_names_that_cannot_be_used_are_refused(tmp_path, new, code):
+    test_wrong_rename_maps_write_nothing(tmp_path, {"s/S/0": new}, code)
+
+
+def test_a_rename_map_saved_with_a_bom_is_read(tmp_path):
+    frames_json(tmp_path / "p")
+    names = tmp_path / "names.json"
+    names.write_text(json.dumps({"s/S/0": "hero"}), encoding="utf-8-sig")
+    call("pack", tmp_path / "p", "--out", tmp_path / "a.webp", "--rename-map", names)
+    assert "hero" in json.loads((tmp_path / "a.json").read_text())["sprites"]
+
+
+def test_a_seed_in_a_two_pixel_slit_stays_in_it(run, tmp_path):
+    image = Image.new("RGB", (256, 256), synth.GREEN)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([60, 40, 190, 220], fill=STEEL)
+    draw.rectangle([120, 100, 121, 139], fill=SHADE)
+    result = run(image, "--grid", "1x1", "--mask-override", _override(tmp_path, {"extra_seeds": [[120, 110]]}))
+    seed = result.item["mask_override"]["seeds"][0]
+    assert seed["key_coloured"] and seed["removed_px"] == 80

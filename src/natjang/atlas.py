@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import unicodedata
 import math
 import os
 import re
@@ -155,7 +156,7 @@ def read_json(path: Path) -> dict:
     if not path.is_file():
         raise NatjangError("input_missing", f"파일이 없습니다: {path}", "경로를 확인하세요.")
     try:
-        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+        data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique)
     except (ValueError, RecursionError) as error:
         raise NatjangError("bad_json", f"{path.name}: JSON으로 읽을 수 없습니다 ({error}).", "파일을 다시 만드세요.") from error
     if not isinstance(data, dict):
@@ -350,13 +351,20 @@ def _rename(batch: Batch, path: Path) -> None:
     """Give sprites the names in the file. Animations list the new names; their own names stay."""
     wanted = read_json(path)
     batch.protected.add(path.resolve())
-    if not wanted or not all(isinstance(new, str) and new.strip() for new in wanted.values()):
-        raise NatjangError("bad_rename_map", f"{path.name}: 비어 있거나, 새 이름이 빈 문자열이거나 글자가 아닙니다.",
+    if not wanted or not all(isinstance(new, str) and new.strip()
+                             and not any(unicodedata.category(ch) in ("Cc", "Cs") for ch in new)
+                             for new in wanted.values()):
+        raise NatjangError("bad_rename_map", f"{path.name}: 비어 있거나, 새 이름이 빈 문자열이거나 글자가 아니거나 제어 문자가 있습니다.",
                            '{"지금 이름": "새 이름"} 형식으로 적으세요.')
     unknown = sorted(set(wanted) - {s.name for s in batch.sprites})
     if unknown:
         raise NatjangError("bad_rename_map", f"{path.name}: 없는 스프라이트입니다: {', '.join(unknown[:10])}",
                            "지금 이름은 frames.json의 name이나 PNG 파일 이름(확장자 제외)입니다.")
+    animations = {s.group for s in batch.sprites if s.group}
+    clash = sorted({new for old, new in wanted.items() if new != old and new in animations})
+    if clash:
+        raise NatjangError("duplicate_name", f"새 이름이 동작 이름과 같습니다: {', '.join(clash[:10])}",
+                           "--rename-map 의 새 이름을 동작 이름과 다르게 적으세요.")
     for sprite in batch.sprites:
         sprite.name = wanted.get(sprite.name, sprite.name)
     names = [s.name for s in batch.sprites]
@@ -364,6 +372,8 @@ def _rename(batch: Batch, path: Path) -> None:
     if twice:
         raise NatjangError("duplicate_name", f"바꾼 뒤 스프라이트 이름이 겹칩니다: {', '.join(twice[:10])}",
                            "--rename-map 의 새 이름을 서로 다르게 적으세요.")
+    batch.findings = [f for f in batch.findings if f["code"] != "empty_sprite"]  # said under the new names
+    batch.findings += [_empty_sprite(s.name) for s in batch.sprites if not s.pixels[..., 3].any()]
 
 
 def _empty_sprite(name: str) -> dict:

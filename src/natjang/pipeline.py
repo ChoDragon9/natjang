@@ -292,6 +292,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         item["mask_override"] = {"protected_px": int(keying.protect.sum()), "removed_px": int(keying.remove.sum()),
                                  "seeded_px": cut.seeded, "seeds": cut.seeds,
                                  "protected_backdrop_px": cut.protected_backdrop}
+        findings += _seed_notes(cut.seeds)
         if cut.protected_backdrop:
             findings.append(finding(
                 "backdrop_in_protect_box",
@@ -448,7 +449,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         findings.append(finding("art_lost", f"출력에서 그림이 사라진 칸: {', '.join(gone)}", level="fail",
                                 next_action="--padding 과 프리셋을 확인하세요."))
     item["centroid_drift_px"] = placement.drift
-    _add_out_boxes(item, placement, segment.edges(width, cols), segment.edges(height, rows))
+    _add_out_boxes(item, placement, frames, segment.edges(width, cols), segment.edges(height, rows))
     views = {key: qa.game_view(value) for key, value in placement.cells.items()}
 
     rows_report = {}
@@ -500,15 +501,51 @@ def _drawn(cell: np.ndarray) -> tuple[int, int, int, int] | None:
     return left, top, int(xs.max()) + 1 - left, int(ys.max()) + 1 - top
 
 
-def _add_out_boxes(item: dict, placement: anchor.Placement, xs: list, ys: list) -> None:
+def _seed_notes(seeds: list) -> list[dict]:
+    """A seed that did next to nothing, or could not be held to the backdrop, is said."""
+    notes = []
+    small = [s["at"] for s in seeds if s["removed_px"] < limits.POCKET_MIN_AREA.value]
+    if small:
+        notes.append(finding(
+            "seed_took_little", f"extra_seeds {small[:5]}: 지운 화소가 {limits.POCKET_MIN_AREA.value}개보다 적습니다.",
+            level="note", value=len(small), next_action="남은 자리의 한가운데 화소로 씨앗을 옮겨 보세요."))
+    loose = [s["at"] for s in seeds if s.get("leans_slightly")]
+    if loose:
+        notes.append(finding(
+            "seed_not_held",
+            f"extra_seeds {loose[:5]}: 씨앗 색이 배경색을 약하게만 띠어, 비슷한 색을 배경색인지 가리지 않고 지웠습니다.",
+            level="note", value=len(loose), next_action="strip.png에서 그림이 함께 지워지지 않았는지 확인하세요."))
+    return notes
+
+
+def _owners(frames: list, box: list, xs: list, ys: list, cleared: bool) -> list[tuple[int, int]]:
+    """Which frames a source box belongs to: those with art inside it. Another frame's crop may cover
+    the same spot without owning anything there. A cleared hole is empty, so its owner is the frame
+    with the most art around it."""
+    x, y, w, h = box
+
+    def inside(frame, margin):
+        left, top = xs[frame.col] + frame.x, ys[frame.row] + frame.y
+        x0, y0 = max(0, x - margin - left), max(0, y - margin - top)
+        x1, y1 = max(0, x + w + margin - left), max(0, y + h + margin - top)
+        return int(frame.mask[y0:y1, x0:x1].sum())
+
+    if cleared:
+        counts = [(inside(f, 2), (f.row, f.col)) for f in frames]
+        most, key = max(counts)
+        return [key] if most else []
+    return [(f.row, f.col) for f in frames if inside(f, 0)]
+
+
+def _add_out_boxes(item: dict, placement: anchor.Placement, frames: list, xs: list, ys: list) -> None:
     """Listed source boxes also get their place in the output sheet: every frame has its own shift."""
     crops = {key: crop for key, cell in placement.cells.items() if (crop := _drawn(cell))}
     wide, high = placement.out_cell
     for name in ("holes_removed", "holes_kept", "key_leftover"):
         for spot in (item.get(name) or {}).get("boxes", []):
             spot["out"] = []
-            for (r, c), crop in crops.items():
-                if moved := _moved(placement, (r, c), spot["box"], xs, ys, crop):
+            for r, c in _owners(frames, spot["box"], xs, ys, cleared=name == "holes_removed"):
+                if (crop := crops.get((r, c))) and (moved := _moved(placement, (r, c), spot["box"], xs, ys, crop)):
                     spot["out"].append([c * wide + crop[0] + moved[0], r * high + crop[1] + moved[1], *moved[2:]])
 
 

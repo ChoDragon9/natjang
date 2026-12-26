@@ -169,19 +169,32 @@ def _seeded(rgba: np.ndarray, seeds: list, protect: np.ndarray, kind: str) -> li
     """(region, seed colour, report) for every extra seed: connected pixels within KEY_TOLERANCE of it.
 
     In the dark, a shaded backdrop and grey art are closer than KEY_TOLERANCE. So a seed that leans to
-    the key takes only pixels that lean too; one on any other colour takes whatever is similar."""
+    the key takes only pixels that lean too; one on any other colour takes whatever is similar.
+    A pixel leans by its own colour, or by the median of its neighbourhood where noise would otherwise
+    decide it pixel by pixel (never for a pixel whose key channel is not the strongest, so a thin grey
+    line stays). The median only ever adds to what counts as leaning."""
     rgb = rgba[..., :3].astype(np.float32)
-    leaning = dominance(rgb, kind) > limits.FRINGE_DOMINANCE.value if kind in KEYS else None
+    leaning = None
+    if seeds and kind in KEYS:
+        size = int(limits.SEED_WINDOW.value)
+        around = ndimage.median_filter(rgb, size=(size, size, 1))
+        own, median = dominance(rgb, kind), dominance(around, kind)
+        tinted = median > limits.FRINGE_DOMINANCE.value
+        leaning = (own > limits.FRINGE_DOMINANCE.value) | (tinted & (own > 0))
     result = []
     for x, y in seeds:
-        near = (np.linalg.norm(rgb - rgb[y, x], axis=2) <= limits.KEY_TOLERANCE.value) & (rgba[..., 3] > 0) & ~protect
-        region, spared = _region_at(near, x, y), 0
         held = leaning is not None and bool(leaning[y, x])
+        colour = around[y, x] if held and tinted[y, x] else rgb[y, x]
+        near = (np.linalg.norm(rgb - colour, axis=2) <= limits.KEY_TOLERANCE.value) & (rgba[..., 3] > 0) & ~protect
+        near[y, x] = (rgba[y, x, 3] > 0) & ~protect[y, x]  # the clicked pixel may be an outlier
+        region, spared = _region_at(near, x, y), 0
         if held:
             wider, region = region, _region_at(near & leaning, x, y)
             spared = int((wider & ~region).sum())
-        result.append((region, rgb[y, x], {"at": [int(x), int(y)], "key_coloured": held,
-                                           "removed_px": int(region.sum()), "spared_px": spared}))
+        report = {"at": [int(x), int(y)], "key_coloured": held, "removed_px": int(region.sum()), "spared_px": spared}
+        if not held and leaning is not None and own[y, x] > 0 and median[y, x] > 0:
+            report["leans_slightly"] = True
+        result.append((region, colour, report))
     return result
 
 
