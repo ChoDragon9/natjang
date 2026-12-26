@@ -63,7 +63,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
   칸 그대로가 필요하면 `process`가 쓴 `.webp` 시트를 쓰세요.
 - `pack --rename-map 이름.json`: `{"시트/row0/0":"새 이름"}`. 동작 이름은 그대로이고 동작의 `frames`에는 새 이름이 들어갑니다.
 - `preview --zoom-edges`는 24곳까지입니다(`zoom_partial`). `--focus 이름`(스프라이트나 동작, 여러 번 가능)으로 고르거나
-  `--all-zooms`로 모두 그리세요.
+  `--all-zooms`로 모두 그리세요. 그물 같은 좁은 틈을 확인할 때는 24곳만 보고 끝내지 마세요.
 - `pack`의 기본 페이지는 4096px이고 2048px를 넘으면 `texture_over_2048` 경고입니다. 손실 WebP는 투명 화소의 RGB가 0이 아닐 수
   있습니다. 0이어야 하면 `--lossless`를 쓰세요. 파일을 옮기거나 manifest를 고친 뒤에는 `pack --check`를 돌리세요.
 - `--max-bytes`, `--min-cc-px`, `--fade-warn`의 기준은 임의로 정하지 말고 사용자에게 받으세요.
@@ -93,6 +93,11 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
   않습니다(정말 흐린 장도 경고하지 않으니 `strip.png`를 보세요). 발 접지선 맞춤도 `other`처럼 하지 않습니다. 이펙트가 있는 프레임이 섞이면 이펙트 없는 프레임이 낮게 나올 수 있습니다.
 - `mark_too_dark`(참고)는 별 마크 경고 자리가 별이 있기에는 어둡고 걷어 낼 윤곽도 없다는 뜻입니다. 그림을 잘못 본 것일 가능성이 크니 그 자리를
   사용자에게 보여 주세요. 이런 자리는 `--remove-mark`로도 지우지 않습니다.
+- `mark_possible`(참고)은 별이 놓이는 자리에 약한 윤곽이 있다는 뜻입니다. 그 자리를 확대해 사용자에게 보여 주세요.
+- `--trust-mark-spot`은 사용자가 "손대지 않은 제미나이 원본"이라고 말했을 때만 씁니다. 1248x832·1152x864·1344x756에서
+  그 자리의 별을 점수와 무관하게 지웁니다. 별이 없는 파일에 주면 드물게 어두운 자국이 생깁니다.
+- `--clean-gaps` 뒤 `key_leftover_soft`(참고)는 옅은 키색이 남은 자리입니다. 그림 색일 수 있으니 상자를 보고 배경인 곳만
+  `extra_seeds`로 지우세요.
 - 폴더·zip은 200개까지입니다. `too_many_files`면 `--max-files N`을 주세요.
 - `mark_on_small_image`(참고)는 짧은 변이 168px 미만인 그림에서 별 모양이 보였지만 판정하지 않았다는 뜻입니다.
 - `downscaled`(참고)가 있으면 원본에서 잰 좌표는 결과에 맞지 않습니다.
@@ -112,7 +117,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 `--json`이면 stdout에는 JSON만 나옵니다(옵션 오류 포함). `status`, `items[]`, `warnings[]`를 읽으세요.
 
 `level: "note"`는 판정에 넣지 않은 참고입니다(`grid_guessed`, `directions_unnamed`, `stride_unjudged`, `edge_key_colour`, `downscaled`, `fade_unjudged`, `mark_on_small_image`, `holes_removed`, `holes_kept`, `soft_alpha_only`, `duplicate_unjudged`,
-`specks_removed`, `edge_eroded`, `parts_checks_off`, `tiny_part`, `part_has_neighbour`, `specks_outside_parts`, `faint_outside_parts`, `list_size_differs`, `parts_overlap`, `part_fully_opaque`, `mark_too_dark`, `backdrop_in_protect_box`, `key_leftover`, `background_unmixed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
+`specks_removed`, `edge_eroded`, `parts_checks_off`, `tiny_part`, `part_has_neighbour`, `specks_outside_parts`, `faint_outside_parts`, `list_size_differs`, `parts_overlap`, `part_fully_opaque`, `mark_too_dark`, `mark_possible`, `mark_spot_unknown`, `key_leftover_soft`, `backdrop_in_protect_box`, `key_leftover`, `background_unmixed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
 `soft_alpha_only`는 그 열에 알파 128 이상 화소가 없다는 뜻이고(사라지는 이펙트면 정상), `duplicate_unjudged`는 두 반투명
 프레임이 같은 그림인지 판정하지 못했다는 뜻입니다(통과가 아닙니다).
 JSON에는 `outputs[]`(쓴 파일)와 `items[].metrics`(`pack`은 최상위 `metrics`)도 있습니다.

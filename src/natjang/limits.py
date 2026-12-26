@@ -55,6 +55,8 @@ SEED_WINDOW = Limit(5, "provisional", "no source; neighbourhood an extra seed's 
 # reported only: opaque pixels this far toward the key were listed and, on request, made see-through
 LEFTOVER_DOMINANCE = Limit(80.0, "provisional", "no source; set by looking at 16 real sheets")
 
+LEFTOVER_SOFT = Limit(40.0, "provisional", "no source; the level one field report counted leftovers from")
+
 # quality gates (WARN)
 FRINGE_DOMINANCE = Limit(20.0, "precedent", "agent-sprite-forge key_ring_spill (S9, S10)")
 FRINGE_SHARE = Limit(0.01, "precedent", "agent-sprite-forge: outer edge ring 1% (S9, S10)")

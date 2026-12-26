@@ -150,6 +150,9 @@
 | 77 | 파츠 위치 목록 `--rects` | `{"parts":[{name,x,y,w,h}]}`와 `frames.<이름>.frame{x,y,w,h}`(TexturePacker·PixiJS·Aseprite)를 읽고, 상자 크기 그대로 자름. 상자가 그림 밖, 정수 아님, 이름 겹침(대소문자 무시), 파일 이름으로 못 씀, `rotated`는 오류이고 아무것도 안 씀. 이름의 `/`는 `_`로 바꿈 | 형식은 선례 [S63][S64], 오류는 요구 | 그림 밖 상자, `..` 이름, 겹치는 이름, 회전, 빈 목록 | 구현 · test_rects.py. Spine `.atlas`, 회전 조각은 지원 안 함 |
 | 78 | 목록이 그림을 자르거나 빠뜨림 | 64화소 이상 덩어리가 어느 상자에도 통째로 안 들어가면 WARN `part_cut`, 안 닿으면 WARN `art_outside_parts`. 그림이 한 화소도 없는 상자는 WARN `empty_part`, 64화소 미만이면 note. 온전한 조각이 하나도 없이 다른 상자의 조각만 걸친 상자는 `part_cut`. 자기 조각이 있는데 남의 조각이 걸친 상자, 상자 밖 작은 화소, 알파 16 미만의 옅은 화소는 note | 64화소는 선례 [S9][S10], 16 미만 알파는 빈 것 [S2]. 항목 4096개 상한은 잠정(자원 보호), 이름 200바이트는 파일 시스템 요구 | 그림을 가로지르는 상자, 빠뜨린 파츠, 빈 상자, 점 | 구현 · test_rects.py. 서로 붙어 그려진 두 파츠는 잘림으로 알림 |
 | 79 | 다시 붙이기 `assemble` | 파츠 PNG를 원래 자리에 놓음. 겹친 곳은 뒤 파츠의 보이는 화소가 위(note `parts_overlap`). 겹친 곳의 보이는 화소가 서로 다르면 WARN `parts_conflict`. 고치지 않은 파츠면 상자 안이 배경 지운 시트와 화소까지 같음. 파츠가 없거나 크기가 다르거나 목록 폴더 밖이면 오류 | 요구. 파츠마다 그림 하나와 위치 JSON은 선례 [S65] | 크기를 바꾼 파츠, 지운 파일, `../` 경로, 빈 파츠가 덮는 경우 | 구현 · test_rects.py |
+| 80 | 별 자리의 약한 일치 | 잰 크기의 자리가 별을 담을 수 있고(60번) 윤곽이 걷히는데(62번) 점수가 0.35 미만이면 note(`mark_possible`). 판정도 지우기도 안 함 | 윤곽 문턱 5.0이 잠정이라 note. 실제 18장의 점수는 0.23~0.90이고 그중 4장이 0.35 미만이거나 그 근처 [S60] | 별 없는 그림, 무늬가 센 그림 위의 별 | 구현 · test_field_040.py |
+| 81 | 사용자가 믿는 자리 `--trust-mark-spot` | 손대지 않은 제미나이 출력이라고 사용자가 말하면, 잰 크기의 자리에서 윤곽이 걷히는 별은 점수와 무관하게 지움. 겹친 별은 화소가 담을 수 있는 만큼 시도해 별 모양이 가장 덜 남는 횟수 | 요구(기본 꺼짐). 실측 [S60]: 16장 결과가 파일 기록으로 지운 것과 화소까지 같음. 별 없는 그림 조각 24,000개 중 9개(0.04%)는 윤곽 조건을 통과하므로, 별 없는 파일에 주면 그만큼 어두운 별 자국이 생길 수 있음 | 별 없는 그림, 다른 크기, 별 두 개 | 구현 · test_field_040.py |
+| 82 | 옅게 남은 키색 | 키색 우세 40 초과 80 이하의 불투명 화소를 `key_leftover_soft`에 자리와 함께 적음. `--clean-gaps`나 `extra_seeds`를 쓴 때만 note. 판정 안 함 | 40은 출처 없음(실사용 보고가 센 기준), 잠정 | 우세 30, 우세 60, 옵션 없음 | 구현 · test_field_040.py. 그림의 분홍·초록도 함께 셈 |
 
 ## 만들기 전에 직접 잰 것 (합성 도형)
 
@@ -227,7 +230,7 @@
 - S57 https://docs.gl/es3/glGet (GL_MAX_TEXTURE_SIZE: "The value must be at least 2048")
 - S58 https://libgdx.com/wiki/tools/texture-packer (paddingX, paddingY 기본 2)
 - S59 https://c2pa.org/specifications/specifications/2.0/specs/C2PA_Specification.html (Content Credentials, data hash)
-- S60 natjang 실측: 실제 제미나이 출력 16장(저장소에 없음), 2026-12-26
+- S60 natjang 실측: 실제 제미나이 출력 18장(저장소에 없음), 2026-12-26. 별 지우기와 판정 비교는 16장, 약한 일치는 18장
 - S61 https://github.com/GargantuaX/gemini-watermark-remover/blob/main/src/core/multiPassRemoval.js
 - S62 https://www.alvyray.com/Papers/CG/blusig96.pdf (Smith, Blinn, "Blue Screen Matting", 1996. Vlahos 색차 매트)
 - S63 https://app.unpkg.com/pixi.js@8.17.1/files/lib/spritesheet/Spritesheet.d.ts (frame {x,y,w,h}, rotated)

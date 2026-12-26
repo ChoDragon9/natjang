@@ -379,10 +379,15 @@ def see_through(source: np.ndarray, keyed: np.ndarray, background: Background, k
     return int(boxes.sum()), int(gaps.sum())
 
 
-def left_over(rgba: np.ndarray, kind: str, ignore: np.ndarray, most: int | None) -> tuple[int, int, list[dict]]:
-    """(pixels, regions, box and size of the largest) of what is opaque and still strongly key-coloured."""
+def left_over(rgba: np.ndarray, kind: str, ignore: np.ndarray, most: int | None,
+              above: float | None = None, upto: float | None = None) -> tuple[int, int, list[dict]]:
+    """(pixels, regions, box and size of the largest) of what is opaque and still key-coloured: strongly
+    by default, or with a dominance above ``above`` and at most ``upto``."""
+    lean = dominance(rgba[..., :3], kind)
     found = (rgba[..., 3] >= limits.SOLID_ALPHA.value) & ~ignore & (
-        dominance(rgba[..., :3], kind) > limits.LEFTOVER_DOMINANCE.value)
+        lean > (limits.LEFTOVER_DOMINANCE.value if above is None else above))
+    if upto is not None:
+        found &= lean <= upto
     labels, count = ndimage.label(found, structure=EIGHT)
     if not count:
         return 0, 0, []

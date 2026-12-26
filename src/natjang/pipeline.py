@@ -34,6 +34,7 @@ class Options:
     directions: list[str] | None = None
     fps: float = limits.DEFAULT_FPS.value
     remove_mark: bool = False
+    trust_mark_spot: bool = False  # remove at the measured spot whatever it scores there
     fade_warn: float | None = None
     quality: int = 85
     lossless: bool = False
@@ -150,6 +151,10 @@ def _left_behind(item: dict, keyed: np.ndarray, kind: str, protect: np.ndarray |
     for mask in (protect, mark_mask):
         if mask is not None:
             ignore |= mask
+    soft, groups, places = chroma.left_over(keyed, kind, ignore, most,
+                                            limits.LEFTOVER_SOFT.value, limits.LEFTOVER_DOMINANCE.value)
+    if soft:  # weaker tint: as often art as backdrop, so it is only listed
+        item["key_leftover_soft"] = {"pixels": soft, "count": groups, "boxes": places}
     total, count, spots = chroma.left_over(keyed, kind, ignore, most)
     if not total:
         return []
@@ -174,13 +179,20 @@ def _erode(item: dict, keyed: np.ndarray, px: int | None, protect: np.ndarray | 
 
 
 def _key_report(item: dict, keyed: np.ndarray, background: chroma.Background, protect: np.ndarray | None,
-                mark_mask: np.ndarray | None, most: int | None) -> list[dict]:
-    """What the cut left of the key colour."""
+                mark_mask: np.ndarray | None, most: int | None, cleaned: bool = False) -> list[dict]:
+    """What the cut left of the key colour. cleaned: the user asked for leftovers to be taken out."""
     findings = []
     if background.kind in chroma.KEYS:
         item["chroma_fringe"] = round(chroma.fringe_share(keyed, background.kind, protect), 5)
         item["chroma_fringe_band"] = round(chroma.fringe_band(keyed, background.kind, protect), 5)
         findings += _left_behind(item, keyed, background.kind, protect, mark_mask, most)
+        if cleaned and (soft := item.get("key_leftover_soft")):
+            findings.append(finding(
+                "key_leftover_soft",
+                f"배경색을 옅게 띤 화소가 {soft['count']}곳({soft['pixels']}화소) 남아 있습니다. --clean-gaps 와 key_leftover 는 "
+                "이보다 진한 것만 봅니다. 그림 색일 수 있어 판정하지 않습니다.",
+                level="note", value={"pixels": soft["pixels"], "count": soft["count"]}, limit=limits.LEFTOVER_SOFT,
+                next_action="items[].key_leftover_soft.boxes 를 보고, 남은 배경이면 --mask-override 의 extra_seeds 로 지우세요."))
         material = chroma.key_like_material(keyed, background.kind, protect)
         if material > limits.KEY_MATERIAL_SHARE.value:
             findings.append(finding(
@@ -199,17 +211,32 @@ def _key_report(item: dict, keyed: np.ndarray, background: chroma.Background, pr
 
 
 def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, source_format: str,
-               keying: chroma.Keying | None = None, noted: record.Record | None = None):
+               keying: chroma.Keying | None = None, noted: record.Record | None = None, trust: bool = False):
     """Return (cut sheet, mark info, footprint, findings). noted is the file's own record, if it has
     one that still matches the file and says a visible mark was added."""
-    spot = watermark.measured(rgba) if noted else None
+    spot = watermark.measured(rgba)
     mark = watermark.find(rgba)
-    # the file says there is a star and the size says where; the pixels must agree, and no other
-    # reported spot may show one more clearly
-    told = spot is not None and watermark.comes_off(rgba, spot) and not (
+    # where the size says a star goes, is there an outline that lifts off, and no other reported spot
+    # that shows a star more clearly
+    lifted = spot is not None and watermark.comes_off(rgba, spot) and not (
         mark is not None and mark.box != spot.box and mark.score >= limits.MARK_SNAP.value and mark.score > spot.score)
-    if told:
+    told = noted is not None and lifted  # the file says there is a star and the pixels agree
+    trusted = trust and lifted and not told  # the user says the file is an untouched output of this size
+    if told or trusted:
         mark = spot
+    # a star on busy art can score under the threshold: say where to look rather than nothing
+    faint = [finding(
+        "mark_possible",
+        f"이 크기에서 별이 놓이는 자리에 별 윤곽처럼 보이는 것이 있습니다(점수 {spot.score:.2f}). 점수가 낮아 판정하지 않았습니다.",
+        level="note", value={"box": spot.box, "score": round(spot.score, 3)}, limit=limits.MARK_EDGE_STEP,
+        next_action="그 자리를 눈으로 확인하세요. 별이 있고 원본이 손대지 않은 제미나이 파일이면 "
+                    "process --trust-mark-spot 으로 지웁니다.")] if lifted and not (told or trusted) \
+        and spot.score < limits.MARK_SCORE.value else []
+    wide, high = rgba.shape[1], rgba.shape[0]
+    if trust and (wide, high) not in watermark.MEASURED_SPOTS:
+        faint.append(finding(
+            "mark_spot_unknown", f"--trust-mark-spot: {wide}x{high}은 별 자리를 잰 크기가 아니어서 "
+            "따로 지우지 않았습니다.", level="note", next_action="--remove-mark 와 같게 동작했습니다."))
     short_side = min(rgba.shape[:2])
     small = short_side < limits.MARK_MIN_SIDE.value  # no listed Gemini output is this small
     if mark is None or small:
@@ -218,7 +245,8 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
                         "파일 기록에는 보이는 마크를 넣었다고 되어 있지만 그 자리를 찾지 못했습니다. 지우지 않았습니다.",
                         value={"marks_in_record": noted.marks},
                         next_action="오른쪽 아래를 눈으로 확인하세요.")] if noted and not small else []
-        other = mark or watermark.find_elsewhere(rgba)
+        lost += faint
+        other = mark or (spot if faint and lifted else None) or watermark.find_elsewhere(rgba)
         if other is None:
             return keyed, None, None, lost, rgba
         candidate = {"box": other.box, "score": round(other.score, 3),
@@ -229,14 +257,16 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
                          next_action="잘라낸 조각이라면 원본 전체를 검수하세요.")] if mark else []
         return keyed, candidate, None, lost + notes, rgba
     mask = watermark.footprint(mark, rgba.shape[:2])
-    restored, passes = watermark.remove(rgba, mark, noted.marks if told else 1)
+    # without a record the number of stars is unknown: try what the pixels can hold
+    recorded = noted.marks if told else int(limits.MARK_PASSES.value) if trusted else 1
+    restored, passes = watermark.remove(rgba, mark, recorded)
     # removing a false match damages art, unless the file itself says the star is there
     patch = np.s_[mark.y:mark.y + mark.size, mark.x:mark.x + mark.size, 3]
     dark = watermark.too_dark(rgba, mark) if (rgba[patch] >= limits.OPAQUE_ALPHA.value).all() else None
     # dark alone is not enough: lossy files dim a real star's edge, so it must also not come off
     lifts = watermark.comes_off(rgba, mark)
     impossible = dark is not None and dark > limits.MARK_FLOOR_SHARE.value and not lifts
-    uncertain = remove and not told and (mark.score < limits.MARK_SNAP.value or impossible
+    uncertain = remove and not (told or trusted) and (mark.score < limits.MARK_SNAP.value or impossible
                                          or watermark.at_measured(rgba, mark) and not lifts)
     remove = remove and not uncertain
     keyed_restored = chroma.cut(restored, background, keying)
@@ -248,7 +278,7 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
     overlap = int((np.isin(labels, reaching[reaching > 0]) & mask).sum())
     info = {"box": mark.box, "score": round(mark.score, 3), "profile": mark.profile,
             "at_expected_position": mark.expected_position, "overlaps_art_px": overlap, "removed": remove,
-            "known_from": "file_record" if told else "picture",
+            "known_from": "file_record" if told else "measured_spot" if trusted else "picture",
             "too_dark_share": None if dark is None else round(dark, 3)}
     if remove:
         info["passes"] = passes
@@ -259,13 +289,17 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
         else "보이는 별 마크로 보이는 것이 있습니다. 그대로 두었습니다.",
         value=info, limit=limits.MARK_SCORE,
         next_action="" if remove else "그 자리를 눈으로 확인하세요. 별이 없으면 그대로 두세요." if impossible
+        else "손대지 않은 제미나이 파일이면 process --trust-mark-spot 으로 지웁니다." if lifted and mark.box == spot.box
         else "원본이 손대지 않은 파일이면 process --remove-mark 를 쓰세요.")]
     if uncertain:
         findings.append(finding("mark_uncertain", "별 마크인지 확실하지 않아 지우지 않았습니다.",
                                 value=round(mark.score, 3),
                                 limit=limits.MARK_SNAP if mark.score < limits.MARK_SNAP.value else None,
-                                next_action="strip.png에서 그 자리를 확인하세요."))
-    if impossible and not told:  # the numbers behind this are provisional: it is said beside the warning
+                                next_action="strip.png에서 그 자리를 확인하세요."
+                                + (" 별이 맞고 손대지 않은 제미나이 파일이면 --trust-mark-spot 으로 지웁니다."
+                                   if lifted and mark.box == spot.box else "")))
+    findings += [f for f in faint if f["code"] != "mark_possible" or mark.box != spot.box]
+    if impossible and not (told or trusted):  # the numbers behind this are provisional: it is said beside the warning
         findings.append(finding(
             "mark_too_dark", f"별 마크 경고 자리가 별이 있기에는 어둡습니다({dark:.0%}). 그림의 일부를 잘못 본 것일 수 있습니다.",
             level="note", value=round(dark, 3), limit=limits.MARK_FLOOR_SHARE,
@@ -335,7 +369,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     if noted and not (noted.intact and noted.marks and not loaded.info["converted"]):
         noted = None  # an edited or converted file: its record no longer describes these pixels
     cut, mark, mark_mask, mark_findings, restored = _watermark(
-        loaded.rgba, background, options.remove_mark, loaded.info["format"], keying, noted)
+        loaded.rgba, background, options.remove_mark, loaded.info["format"], keying, noted, options.trust_mark_spot)
     keyed = cut.rgba
     findings += mark_findings + _hole_report(item, cut, _most(options))
     if background.kind in chroma.KEYS:
@@ -375,7 +409,8 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         return Sheet(item, findings)
 
     if options.parts:
-        findings += _key_report(item, keyed, background, keying.protect, mark_mask, _most(options))
+        findings += _key_report(item, keyed, background, keying.protect, mark_mask, _most(options),
+                                keying.clean_gaps or bool(keying.seeds))
         if options.rects is not None:
             item["parts"], found = rects.check(keyed, options.rects, mark_mask)
             findings += found
@@ -474,7 +509,8 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
             findings.append(finding("touches_edge", f"r{frame.row}c{frame.col}: 그림이 칸 경계에 닿거나 넘습니다.",
                                     next_action="잘린 부분이 없는지 원본을 확인하세요."))
 
-    findings += _key_report(item, keyed, background, keying.protect, mark_mask, _most(options))
+    findings += _key_report(item, keyed, background, keying.protect, mark_mask, _most(options),
+                                keying.clean_gaps or bool(keying.seeds))
 
     cell = (width // cols, height // rows)
     preset_default, lowest, highest = pack.PRESETS[options.preset]
