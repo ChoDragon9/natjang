@@ -274,6 +274,23 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
     key = background.key if background.kind in chroma.KEYS else None
     # a file's own record and the user's own place say where the star is: no search then
     moved = None if noted is not None or at is not None else watermark.find_moved(rgba, key)
+    if at is not None and noted is None and watermark.at_given(rgba, *at) is None:
+        # the user points at a star the look-alike match cannot take (faint, cut off, on busy art):
+        # if the outline search finds one right there, their word is enough to take it off
+        pointed = watermark.find_moved(rgba, key)
+        if pointed is not None and _same_star([at[0], at[1], at[2], at[2]], pointed.box):
+            margin = watermark.MEASURED_SPOTS[rgba.shape[1], rgba.shape[0]]
+            by = [pointed.x - (rgba.shape[1] - margin - 48), pointed.y - (rgba.shape[0] - margin - 48)]
+            result = _moved_mark(rgba, background, pointed, by, key, True, source_format, keying)
+            result[1]["known_from"] = "given_position"
+            return result
+        box = [at[0], at[1], at[2], at[2]]
+        shrunk = watermark.detect_resized(rgba)
+        if shrunk is not None and _same_star(box, shrunk.box):
+            result = _resized_mark(rgba, background, shrunk, True, True, source_format, keying, box)
+            if result[1]["removed"]:
+                result[1]["known_from"] = "given_position"
+                return result
     if moved is None:
         scaled = None if noted is not None or at is not None else watermark.detect_resized(rgba)
         if scaled is not None:
@@ -342,9 +359,9 @@ def _moved_mark(rgba: np.ndarray, background: chroma.Background, mark: watermark
 
 
 def _resized_mark(rgba: np.ndarray, background: chroma.Background, mark: watermark.Mark, remove: bool,
-                  trust: bool, source_format: str, keying: chroma.Keying | None):
+                  trust: bool, source_format: str, keying: chroma.Keying | None, only: list[int] | None = None):
     """Report, or take off, the star of a scaled-down output. Same returns as _listed_mark."""
-    restored, lifted = watermark.remove_resized(rgba, trust) if remove else (rgba, [])
+    restored, lifted = watermark.remove_resized(rgba, trust, only) if remove else (rgba, [])
     taken = [place for place, _ in lifted]
     stars = taken or [mark]
     mask = np.zeros(rgba.shape[:2], bool)

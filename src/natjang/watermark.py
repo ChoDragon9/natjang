@@ -845,11 +845,15 @@ def _undersized(rgba: np.ndarray, mark: Mark) -> bool:
     return bool(boxes) and mark.size > 1.3 * least and mark.size < 0.9 * min(boxes)
 
 
-def _lift_resized(rgba: np.ndarray, trust: bool, companion: bool = False) -> tuple[np.ndarray, Mark, int] | None:
+def _lift_resized(rgba: np.ndarray, trust: bool, companion: bool = False,
+                  only: list[int] | None = None) -> tuple[np.ndarray, Mark, int] | None:
     """Take off the one star of a scaled-down output whose removal cleans up most: (pixels, place, count).
     None where no removal is believable."""
     candidates = _resized_candidates(rgba)
     fitting = _fitting(rgba, candidates)
+    if only is not None:  # --mark-at: the star pointed at, and no other
+        fitting = [m for m in fitting if all(abs(m.box[i] + m.box[i + 2] / 2 - only[i] - only[i + 2] / 2)
+                                             < min(m.box[i + 2], only[i + 2]) / 2 for i in (0, 1))]
     if not fitting:
         return None
     small = min(m.size for m in candidates)
@@ -928,14 +932,15 @@ def large_left(rgba: np.ndarray) -> Mark | None:
     return None
 
 
-def remove_resized(rgba: np.ndarray, trust: bool = False) -> tuple[np.ndarray, list[tuple[Mark, int]]]:
+def remove_resized(rgba: np.ndarray, trust: bool = False,
+                   only: list[int] | None = None) -> tuple[np.ndarray, list[tuple[Mark, int]]]:
     """Take off the stars of a scaled-down output one place at a time. With the user's word that it is a
     Gemini output (trust), stacked stars, second stars and stars on busy art are included."""
     out, taken = rgba, []
     while sum(count for _, count in taken) < int(limits.MARK_PASSES.value):
         spots = resized_spots(rgba.shape[1], rgba.shape[0])
         least = min((side for _, side, _, _ in spots), default=0)
-        lifted = _lift_resized(out, trust, any(m.size <= 1.3 * least for m, _ in taken))
+        lifted = _lift_resized(out, trust, any(m.size <= 1.3 * least for m, _ in taken), only)
         if lifted is None or sum(count for _, count in taken) + lifted[2] > int(limits.MARK_PASSES.value):
             break
         out = lifted[0]

@@ -226,3 +226,24 @@ def test_the_measured_spot_keeps_a_near_tie(run, monkeypatch):
     assert watermark.find_moved(sheet, key).y == SPOT[1] + 1
     monkeypatch.setattr(limits, "MARK_SPOT_TIE", limits.Limit(9.0, "measured", "test"))
     assert watermark.find_moved(sheet, key).y == SPOT[1]
+
+
+def test_a_pointed_star_the_match_cannot_take_is_taken_off_by_its_outline(run):
+    """Cut to a narrow figure: the look-alike match refuses the box, the outline search takes it."""
+    clean = figure(1, synth.MAGENTA, wide=100)
+    marked = moved(clean, -20, 4)
+    box = (SPOT[0] - 20, SPOT[1] + 4, 48)
+    assert watermark.at_given(marked, *box) is None
+    result = process(run, marked, "--mark-at", ",".join(map(str, box)))
+    mark = result.item["watermark"]
+    assert mark["removed"] and mark["known_from"] == "given_position" and "mark_at_empty" not in result.codes
+    assert patch_error(result, clean, -20, 4).max() <= limits_ring()
+
+
+def test_pointing_beside_a_moved_star_removes_nothing(run):
+    marked = moved(figure(1, synth.MAGENTA, wide=100), -20, 4)
+    result = process(run, marked, "--mark-at", "700,300,48")
+    assert "mark_at_empty" in result.codes and not result.item.get("watermark_removed")
+    keyed = np.array(Image.open(result.out / "sheet_keyed.png").convert("RGBA"))
+    art = keyed[..., 3] == 255
+    assert np.array_equal(keyed[art][:, :3], marked[art][:, :3])

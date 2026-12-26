@@ -176,7 +176,7 @@ def test_a_large_star_left_behind_on_busy_art_is_said(run, monkeypatch):
     usual = watermark._lift_resized
     taken = []
 
-    def small_only(rgba, trust, companion=False):
+    def small_only(rgba, trust, companion=False, only=None):
         found = None if taken else usual(rgba, trust)
         if found is None or found[1].size > 1.3 * SIDE:
             out = watermark._unblend_scaled(rgba, watermark.Mark(*SPOT, SIDE, "v2", 1.0, True), 1.0, 1)
@@ -207,3 +207,21 @@ def test_the_large_star_check_sees_one_on_busy_art_and_nothing_after_it_is_gone(
     at = SIZE - round(64 * SIZE / 2048) - large
     assert watermark.large_left(clean) is None
     assert watermark.large_left(add(clean, at, at, large, "v1")) is not None
+
+
+def test_only_the_pointed_star_is_taken_off_when_the_match_refuses_it(run, monkeypatch):
+    monkeypatch.setattr(watermark, "at_given", lambda *_: None)  # real pictures: two sizes on one place
+    large = (SIZE - 64 - 90,) * 2 + (90,)
+    marked = add(add(picture()), large[0], large[1], large[2], "v1")
+    result = process(run, marked, "--mark-at", f"{SPOT[0]},{SPOT[1]},{SIDE}")
+    mark = result.item["watermark"]
+    assert mark["removed"] and mark["known_from"] == "given_position" and mark["box"] == [*SPOT, SIDE, SIDE]
+    far = np.s_[large[1]:large[1] + 20, large[0] + 35:large[0] + 55]  # the large one, clear of the small
+    assert (keyed(result)[far][..., :3] == marked[far][..., :3]).all()
+
+
+def test_pointing_beside_a_resized_star_removes_nothing(run):
+    marked = add(picture())
+    result = process(run, marked, "--mark-at", "300,900,30")
+    assert not result.item.get("watermark_removed") and "mark_at_empty" in result.codes
+    assert (keyed(result)[..., :3] == marked[..., :3]).all()
