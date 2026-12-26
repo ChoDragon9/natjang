@@ -78,6 +78,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
   수정이 덮인 것이니 사용자에게 알리세요.
 - `--parts` 없이 `several_figures`가 나오면 `items[].several_figures[].boxes`(원본 화소)로 어떤 덩어리인지 보고 격자부터 확인하고, 파츠 시트라면 결과를 쓰지 말고 `--parts`로 다시 돌리세요.
   떨어진 무기·이펙트가 있는 정상 프레임도 이 경고를 받으니 `strip.png`로 가르세요. 경고가 없다고 파츠 시트가 아닌 것은 아닙니다.
+- `key_mismatch`는 `--key`가 실제 배경과 달라 아무것도 지우지 않았다는 뜻입니다. `--key`를 빼고 다시 실행하세요. 같이 나온 다른 경고는 믿지 마세요.
 - `key_cut_with_clear_pixels`는 투명한 곳이 있는 입력에서 키색을 지웠다는 뜻입니다. `strip.png`에서 빠진 곳을 확인하세요.
 - `key_colour_kept`는 투명 입력의 초록·마젠타를 그림으로 보고 남겼다는 뜻입니다. 배경이 맞을 때만 `--key`를 주세요.
 - `rows.*.colour_l1_to_median`은 열 번호(0부터)별로, 그 행의 중앙값 색 분포와의 차이(0~2)입니다. 빈 칸과 불투명

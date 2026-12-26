@@ -88,6 +88,25 @@ def _background(rgba: np.ndarray, option: str) -> chroma.Background:
     return chroma.Background(option, np.array(chroma.KEYS[option], np.float32) if estimated is None else estimated)
 
 
+def _key_asked(asked: str, rgba: np.ndarray, keyed: np.ndarray) -> list[dict]:
+    """A --key that does not fit the backdrop cuts nothing, and every later check then judges the backdrop
+    as art: say the cause."""
+    found = chroma.detect_background(rgba)
+    ring = chroma.ring_mask(*keyed.shape[:2])
+    if found.kind in (asked, "transparent") or (keyed[..., 3][ring] < limits.EMPTY_ALPHA.value).any():
+        return []
+    seen = {"green": "초록", "magenta": "마젠타"}.get(found.kind)
+    if asked != "transparent":
+        looks = f" 배경은 {seen}으로 보입니다." if seen else ""
+        return [finding("key_mismatch",
+                        f"--key {asked} 를 주셨는데 가장자리에서 그 색을 찾지 못해 아무것도 지우지 않았습니다.{looks}",
+                        next_action="--key 를 빼고 다시 실행하세요. 아래의 다른 경고는 배경을 그림으로 보고 낸 것입니다.")]
+    if not seen or found.cut_plate:
+        return []
+    return [finding("key_kept", f"--key transparent 라서 {seen}으로 보이는 배경을 지우지 않았습니다.", level="note",
+                    next_action="배경이면 --key 를 빼세요. 그림이면 그대로 쓰면 됩니다.")]
+
+
 def _keying(rgba: np.ndarray, name: str, options: Options) -> chroma.Keying:
     keying = chroma.Keying(options.key_mode, options.hole_threshold, options.hole_min_px, options.despill)
     if name in options.overrides:
@@ -604,6 +623,8 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         loaded.rgba, background, options.remove_mark, loaded.info["format"], keying, noted, options.trust_mark_spot,
         options.mark_at, loaded.info["format"] == "PNG" and not loaded.info["converted"])
     keyed = cut.rgba
+    if options.key != "auto":
+        findings += _key_asked(options.key, loaded.rgba, keyed)
     findings += mark_findings + _hole_report(item, cut, _most(options))
     if background.kind in chroma.KEYS:
         findings += _see_through(item, restored, keyed, background, keying, mark_mask, cut.by_seed)
