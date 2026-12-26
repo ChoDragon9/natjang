@@ -6,6 +6,7 @@ Rectangles never touch: ``gutter`` transparent pixels separate them from each ot
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
 import json
 import unicodedata
@@ -692,6 +693,7 @@ def build(args) -> dict:
         items.append({**item, "lossless": lossless, "status": report.status_of(found), "output": str(file)})
         findings += found
         targets[file] = blob
+        data["atlases"][i]["sha256"] = hashlib.sha256(blob).hexdigest()  # so --check sees a repainted page
     targets[manifest_path] = json.dumps(data, ensure_ascii=False, indent=2).encode()
     stale = _previous_pages(out, manifest_path) if args.force else []
     write_files(targets, batch.protected, args.force)
@@ -818,6 +820,11 @@ def measure_pages(data: dict, pages: list, gutter: int, max_bytes: int | None = 
         item, more = page_report(data["atlases"][i]["file"], blob, rgba, mine, gutter, max_bytes, None, False)
         more += [{**_empty_sprite(n), "file": item["file"]} for n, s in mine.items()
                  if not rgba[s["y"]:s["y"] + s["h"], s["x"]:s["x"] + s["w"], 3].any()]
+        written = data["atlases"][i].get("sha256")  # manifests written before 0.9.0 have none
+        if written is not None and written != hashlib.sha256(blob).hexdigest():
+            more.append(finding("atlas_changed", "pack 이 쓴 파일과 내용이 다릅니다. 다시 압축했거나 그림을 고쳤습니다.",
+                                file=item["file"],
+                                next_action="의도한 것이 아니면 pack 으로 다시 묶으세요. 고친 그림이 맞으면 preview 로 확인하세요."))
         items.append({**item, "status": report.status_of(more)})
         found += more
     return items, found

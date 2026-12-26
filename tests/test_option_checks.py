@@ -2,7 +2,9 @@
 
 import json
 
+import numpy as np
 import pytest
+from PIL import Image
 
 import synth
 from natjang.atlas_preview import _label
@@ -146,3 +148,32 @@ def test_preview_says_wrong_coordinates(run, capsys, tmp_path):
     code, codes = _preview(capsys, tmp_path, atlas, listing)
     assert code == 4 and "pixels_outside_sprites" in codes
     assert (tmp_path / "look.png").is_file()
+
+
+def _check(capsys, listing):
+    capsys.readouterr()
+    code = main(["pack", "--check", str(listing), "--json"])
+    return code, {w["code"] for w in json.loads(capsys.readouterr().out)["warnings"]}
+
+
+def test_check_says_a_repainted_page(run, capsys, tmp_path):
+    atlas, listing = _packed(run, capsys, tmp_path)
+    assert _check(capsys, listing) == (0, set())
+    with Image.open(atlas) as opened:
+        page = opened.convert("RGBA")
+    y, x = np.argwhere(np.asarray(page)[..., 3] == 255)[0]
+    page.putpixel((int(x), int(y)), (255, 0, 0, 255))
+    page.save(atlas)
+    code, codes = _check(capsys, listing)
+    assert code == 3 and "atlas_changed" in codes
+    assert "atlas_changed" in _preview(capsys, tmp_path, atlas, listing)[1]
+
+
+def test_check_is_quiet_about_an_older_manifest_without_a_hash(run, capsys, tmp_path):
+    atlas, listing = _packed(run, capsys, tmp_path)
+    data = json.loads(listing.read_text())
+    del data["atlases"][0]["sha256"]
+    listing.write_text(json.dumps(data))
+    with Image.open(atlas) as opened:
+        opened.convert("RGBA").save(atlas, compress_level=1)
+    assert "atlas_changed" not in _check(capsys, listing)[1]

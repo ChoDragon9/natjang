@@ -65,7 +65,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 - `preview --zoom-edges`는 24곳까지입니다(`zoom_partial`). `--focus 이름`(스프라이트나 동작, 여러 번 가능)으로 고르거나
   `--all-zooms`로 모두 그리세요. 그물 같은 좁은 틈을 확인할 때는 24곳만 보고 끝내지 마세요.
 - `pack`의 기본 페이지는 4096px이고 2048px를 넘으면 `texture_over_2048` 경고입니다. 손실 WebP는 투명 화소의 RGB가 0이 아닐 수
-  있습니다. 0이어야 하면 `--lossless`를 쓰세요. 파일을 옮기거나 manifest를 고친 뒤에는 `pack --check`를 돌리세요.
+  있습니다. 0이어야 하면 `--lossless`를 쓰세요. 파일을 옮기거나 manifest를 고친 뒤에는 `pack --check`를 돌리세요. `atlas_changed`는 pack 뒤에 페이지 파일이 바뀌었다는 뜻입니다.
 - `--max-bytes`, `--min-cc-px`, `--fade-warn`의 기준은 임의로 정하지 말고 사용자에게 받으세요.
 
 - 격자는 생략하면 추정합니다. 알고 있으면 반드시 `--grid 열x행`으로 주세요.
