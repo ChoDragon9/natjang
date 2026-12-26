@@ -26,6 +26,14 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 - `holes_kept`(참고)는 둘러싸인 배경색이 남았다는 뜻입니다. 틈이면 `extra_seeds`로 지우거나 `--hole-min-px`를 낮춥니다.
 - `--mask-override 파일.json`: `{"protect_boxes":[[x,y,w,h]],"remove_boxes":[[x,y,w,h]],"extra_seeds":[[x,y]]}`, 원본 화소
   좌표입니다. 입력이 여러 개면 `{"files":{"이름.png":{...}}}`.
+- `protect_boxes`는 상자 안 화소를 모두 그대로 둡니다. 배경까지 불투명하게 남으니 그림 안쪽에만 치세요. 바깥 배경이 들어가면
+  `backdrop_in_protect_box`(참고)로 화소 수를 알립니다.
+- `extra_seeds`는 그 화소와 비슷한 색(RGB 거리 48)으로 이어진 곳을 지웁니다. 씨앗이 배경색을 띠면 배경색을 띤 이웃만 지웁니다.
+  `items[].mask_override.seeds[]`에서 씨앗마다 `removed_px`(지운 화소), `spared_px`(색은 비슷하지만 배경색이 아니거나 그 너머라
+  남긴 화소), `key_coloured`를 보세요. `key_coloured: false`면 그림까지 번질 수 있습니다. 씨앗으로 지운 양은 `holes_removed`에
+  들어가지 않고 `metrics.seeded_px`에 따로 있습니다.
+- `holes_removed`, `holes_kept`, `key_leftover`의 `boxes[]`는 `box`가 원본 화소, `out`이 결과 시트(`.webp`, `strip.png`) 화소입니다.
+  `out`이 비면 결과에 그 자리가 없는 것입니다. 큰 것부터 20곳만 적으니 전부 필요하면 `--all-boxes`를 주세요.
 - `--hole-threshold`(1~48), `--hole-min-px`: 갇힌 곳을 지우는 조건. `--despill strong`은 가장자리의 노랑·연두가 탁해질 수
   있고, `off`는 색이 남습니다. 초록 배경 그림에 가장자리 초록 테가 보이면 `strong`을 써 보세요.
 - `key_leftover`(참고)는 진한 배경색이 불투명하게 남은 자리입니다(`items[].key_leftover.boxes`). 그림 색일 수 있으니 먼저 보고,
@@ -41,13 +49,19 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 - `--keyed-png`는 원본 크기, `--frames-png`는 출력 칸 크기로 줄인 뒤 자른 PNG입니다.
 - `pack`의 입력은 `process --frames-png` 폴더(또는 `*.frames.json`)나 PNG·무손실 WebP입니다. `이름_anim_4f.png`는 가로
   4장으로 나눕니다(기준점은 그림 아래 가운데, fps 8은 `fps_default`). 페이지가 여러 장이면 `outputs[]`를 읽으세요.
+- `atlas.json`과 `*.frames.json`의 `ow`,`oh`는 자르기 전 출력 칸 크기, `ox`,`oy`는 자른 그림이 그 칸에서 시작하는 자리입니다.
+  `ow`x`oh` 빈 칸의 (`ox`,`oy`)에 붙이면 자르기 전 칸이 됩니다. 칸 기준 기준점은 (`ox`+`ax`, `oy`+`by`)입니다. 자르지 않은
+  칸 그대로가 필요하면 `process`가 쓴 `.webp` 시트를 쓰세요.
+- `pack --rename-map 이름.json`: `{"시트/row0/0":"새 이름"}`. 동작 이름은 그대로이고 동작의 `frames`에는 새 이름이 들어갑니다.
+- `preview --zoom-edges`는 24곳까지입니다(`zoom_partial`). `--focus 이름`(스프라이트나 동작, 여러 번 가능)으로 고르거나
+  `--all-zooms`로 모두 그리세요.
 - `pack`의 기본 페이지는 4096px이고 2048px를 넘으면 `texture_over_2048` 경고입니다. 손실 WebP는 투명 화소의 RGB가 0이 아닐 수
   있습니다. 0이어야 하면 `--lossless`를 쓰세요. 파일을 옮기거나 manifest를 고친 뒤에는 `pack --check`를 돌리세요.
 - `--max-bytes`, `--min-cc-px`, `--fade-warn`의 기준은 임의로 정하지 말고 사용자에게 받으세요.
 
 - 격자는 생략하면 추정합니다. 알고 있으면 반드시 `--grid 열x행`으로 주세요.
 - 걷기 시트가 "중립, 왼발, 중립, 오른발" 순서면 `--cadence neutral`을 주세요.
-- 뼈대용 파츠 시트·아틀라스는 natjang에 넣지 마세요. `several_figures`가 나오면 격자부터 확인하고, 파츠 시트라면 결과를 쓰지 마세요.
+- 뼈대용 파츠 시트·아틀라스는 natjang에 넣지 마세요. `several_figures`가 나오면 `items[].several_figures[].boxes`(원본 화소)로 어떤 덩어리인지 보고 격자부터 확인하고, 파츠 시트라면 결과를 쓰지 마세요.
   떨어진 무기·이펙트가 있는 정상 프레임도 이 경고를 받으니 `strip.png`로 가르세요. 경고가 없다고 파츠 시트가 아닌 것은 아닙니다.
 - `key_cut_with_clear_pixels`는 투명한 곳이 있는 입력에서 키색을 지웠다는 뜻입니다. `strip.png`에서 빠진 곳을 확인하세요.
 - `key_colour_kept`는 투명 입력의 초록·마젠타를 그림으로 보고 남겼다는 뜻입니다. 배경이 맞을 때만 `--key`를 주세요.
@@ -80,7 +94,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 `--json`이면 stdout에는 JSON만 나옵니다(옵션 오류 포함). `status`, `items[]`, `warnings[]`를 읽으세요.
 
 `level: "note"`는 판정에 넣지 않은 참고입니다(`grid_guessed`, `directions_unnamed`, `stride_unjudged`, `edge_key_colour`, `downscaled`, `fade_unjudged`, `mark_on_small_image`, `holes_removed`, `holes_kept`, `soft_alpha_only`, `duplicate_unjudged`,
-`specks_removed`, `key_leftover`, `background_unmixed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
+`specks_removed`, `backdrop_in_protect_box`, `key_leftover`, `background_unmixed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
 `soft_alpha_only`는 그 열에 알파 128 이상 화소가 없다는 뜻이고(사라지는 이펙트면 정상), `duplicate_unjudged`는 두 반투명
 프레임이 같은 그림인지 판정하지 못했다는 뜻입니다(통과가 아닙니다).
 JSON에는 `outputs[]`(쓴 파일)와 `items[].metrics`(`pack`은 최상위 `metrics`)도 있습니다.

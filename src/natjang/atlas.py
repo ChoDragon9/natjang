@@ -82,6 +82,7 @@ def add_parsers(commands, parser_class) -> None:
                        default=int(limits.TEXTURE_WARN_SIDE.value), help="페이지 한 변의 최대 px")
     build.add_argument("--lossless", action="store_true", help="무손실 WebP (투명 화소 RGB=0 보장)")
     build.add_argument("--max-bytes", type=_ranged(int, 1, 1 << 40), help="아틀라스 하나가 이보다 크면 경고 (기본값 없음)")
+    build.add_argument("--rename-map", metavar="FILE", help='스프라이트 이름을 바꿀 JSON: {"지금 이름": "새 이름"}')
     build.add_argument("--check", metavar="MANIFEST", help="아무것도 쓰지 않고 이미 있는 아틀라스를 검사")
     build.add_argument("--force", action="store_true", help="이전 출력 덮어쓰기 (입력은 절대 안 덮음)")
     build.add_argument("--json", action="store_true")
@@ -93,6 +94,9 @@ def add_parsers(commands, parser_class) -> None:
     show.add_argument("--out", required=True, help="미리보기 PNG")
     show.add_argument("--bg", choices=("checker", "dark", "light"), default="checker")
     show.add_argument("--zoom-edges", action="store_true", help="지운 자리·키색 그림·가장자리를 4배로 확대")
+    show.add_argument("--focus", action="append", metavar="NAME",
+                      help="이 스프라이트나 동작만 확대 (여러 번 쓸 수 있음, --zoom-edges 와 함께)")
+    show.add_argument("--all-zooms", action="store_true", help="24곳에서 끊지 않고 모두 확대 (--zoom-edges 와 함께)")
     show.add_argument("--force", action="store_true")
     show.add_argument("--json", action="store_true")
     show.set_defaults(usage_error=show.error)
@@ -103,8 +107,8 @@ def run(args) -> dict:
         from . import atlas_preview
         return atlas_preview.run(args)
     if args.check:
-        if args.inputs or args.out or args.manifest:
-            args.usage_error("--check 는 입력, --out, --manifest 와 같이 쓰지 않습니다")
+        if args.inputs or args.out or args.manifest or args.rename_map:
+            args.usage_error("--check 는 입력, --out, --manifest, --rename-map 과 같이 쓰지 않습니다")
         return check(Path(args.check), gutter=args.gutter, max_bytes=args.max_bytes)
     if not args.inputs or not args.out:
         args.usage_error("입력과 --out 이 필요합니다 (검사만 하려면 --check)")
@@ -342,6 +346,26 @@ def gather(paths) -> Batch:
     return batch
 
 
+def _rename(batch: Batch, path: Path) -> None:
+    """Give sprites the names in the file. Animations list the new names; their own names stay."""
+    wanted = read_json(path)
+    batch.protected.add(path.resolve())
+    if not wanted or not all(isinstance(new, str) and new.strip() for new in wanted.values()):
+        raise NatjangError("bad_rename_map", f"{path.name}: 비어 있거나, 새 이름이 빈 문자열이거나 글자가 아닙니다.",
+                           '{"지금 이름": "새 이름"} 형식으로 적으세요.')
+    unknown = sorted(set(wanted) - {s.name for s in batch.sprites})
+    if unknown:
+        raise NatjangError("bad_rename_map", f"{path.name}: 없는 스프라이트입니다: {', '.join(unknown[:10])}",
+                           "지금 이름은 frames.json의 name이나 PNG 파일 이름(확장자 제외)입니다.")
+    for sprite in batch.sprites:
+        sprite.name = wanted.get(sprite.name, sprite.name)
+    names = [s.name for s in batch.sprites]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise NatjangError("duplicate_name", f"바꾼 뒤 스프라이트 이름이 겹칩니다: {', '.join(twice[:10])}",
+                           "--rename-map 의 새 이름을 서로 다르게 적으세요.")
+
+
 def _empty_sprite(name: str) -> dict:
     return finding("empty_sprite", f"보이는 화소가 하나도 없습니다: {name}",
                    next_action="원본에서 사라진 그림인지 확인하세요. 일부러 비운 프레임이면 그대로 쓰면 됩니다.")
@@ -560,6 +584,8 @@ def build(args) -> dict:
         args.usage_error("--manifest 는 --out 과 같은 폴더여야 합니다")
     gutter = int(limits.ATLAS_GUTTER.value) if args.gutter is None else args.gutter
     batch = gather(args.inputs)
+    if args.rename_map:
+        _rename(batch, Path(args.rename_map))
     findings = batch.findings
 
     room = args.max_size - 2 * gutter

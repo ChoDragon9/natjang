@@ -140,6 +140,8 @@ class Cut:
     kept: list = field(default_factory=list)     # and those left in the picture
     seeded: int = 0                              # pixels cleared by extra seeds
     by_seed: np.ndarray | None = None            # and which they are
+    seeds: list = field(default_factory=list)    # per seed: what it cleared and what it stopped at
+    protected_backdrop: int = 0                  # border-connected key pixels kept only by protect_boxes
 
 
 def _regions(labels: np.ndarray, chosen: np.ndarray, visible: np.ndarray, distance: np.ndarray) -> list[dict]:
@@ -158,14 +160,28 @@ def _regions(labels: np.ndarray, chosen: np.ndarray, visible: np.ndarray, distan
     return sorted(found, key=lambda h: (-h["pixels"], h["box"]))
 
 
-def _seeded(rgba: np.ndarray, seeds: list, protect: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
-    """(region, seed colour) for every extra seed: connected pixels within KEY_TOLERANCE of it."""
+def _region_at(mask: np.ndarray, x: int, y: int) -> np.ndarray:
+    labels, _ = ndimage.label(mask, structure=EIGHT)
+    return labels == labels[y, x]
+
+
+def _seeded(rgba: np.ndarray, seeds: list, protect: np.ndarray, kind: str) -> list[tuple[np.ndarray, np.ndarray, dict]]:
+    """(region, seed colour, report) for every extra seed: connected pixels within KEY_TOLERANCE of it.
+
+    In the dark, a shaded backdrop and grey art are closer than KEY_TOLERANCE. So a seed that leans to
+    the key takes only pixels that lean too; one on any other colour takes whatever is similar."""
     rgb = rgba[..., :3].astype(np.float32)
+    leaning = dominance(rgb, kind) > limits.FRINGE_DOMINANCE.value if kind in KEYS else None
     result = []
     for x, y in seeds:
         near = (np.linalg.norm(rgb - rgb[y, x], axis=2) <= limits.KEY_TOLERANCE.value) & (rgba[..., 3] > 0) & ~protect
-        labels, _ = ndimage.label(near, structure=EIGHT)
-        result.append((labels == labels[y, x], rgb[y, x]))
+        region, spared = _region_at(near, x, y), 0
+        held = leaning is not None and bool(leaning[y, x])
+        if held:
+            wider, region = region, _region_at(near & leaning, x, y)
+            spared = int((wider & ~region).sum())
+        result.append((region, rgb[y, x], {"at": [int(x), int(y)], "key_coloured": held,
+                                           "removed_px": int(region.sum()), "spared_px": spared}))
     return result
 
 
@@ -180,13 +196,13 @@ def cut(rgba: np.ndarray, background: Background, keying: Keying | None = None) 
     nothing = np.zeros(rgba.shape[:2], bool)
     protect = nothing if keying.protect is None else keying.protect
     clear = nothing.copy() if keying.remove is None else keying.remove.copy()
-    seeded = _seeded(rgba, keying.seeds, protect)
+    seeded = _seeded(rgba, keying.seeds, protect, background.kind)
     by_seed = nothing.copy()
-    for region, _ in seeded:
+    for region, _, _ in seeded:
         by_seed |= region
     clear |= by_seed
     out = rgba.copy()
-    result = Cut(out, seeded=int(by_seed.sum()), by_seed=by_seed)
+    result = Cut(out, seeded=int(by_seed.sum()), by_seed=by_seed, seeds=[report for _, _, report in seeded])
     if background.kind == "transparent":
         out[clear | (out[..., 3] == 0)] = 0
         return result
@@ -219,7 +235,8 @@ def cut(rgba: np.ndarray, background: Background, keying: Keying | None = None) 
     present = np.bincount(labels[core], minlength=count + 1) > 0  # any size: what stays must be said
     result.kept = _regions(labels, present & ~keep & ~holes, visible, distance)
     background_mask = (keep | holes)[labels] & ~protect
-    for region, colour in seeded:  # a key-coloured patch gets the same soft edge as the backdrop
+    result.protected_backdrop = int((keep[labels] & core & protect).sum())
+    for region, colour, _ in seeded:  # a key-coloured patch gets the same soft edge as the backdrop
         if float(dominance(colour, kind)) >= limits.KEY_MIN_DOMINANCE.value:
             background_mask |= region
 
@@ -319,7 +336,7 @@ def see_through(source: np.ndarray, keyed: np.ndarray, background: Background, k
     return int(boxes.sum()), int(gaps.sum())
 
 
-def left_over(rgba: np.ndarray, kind: str, ignore: np.ndarray, most: int) -> tuple[int, int, list[dict]]:
+def left_over(rgba: np.ndarray, kind: str, ignore: np.ndarray, most: int | None) -> tuple[int, int, list[dict]]:
     """(pixels, regions, box and size of the largest) of what is opaque and still strongly key-coloured."""
     found = (rgba[..., 3] >= limits.SOLID_ALPHA.value) & ~ignore & (
         dominance(rgba[..., :3], kind) > limits.LEFTOVER_DOMINANCE.value)

@@ -59,6 +59,11 @@ natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
 - 선택 출력: `--keyed-png`(배경만 지운 원본 크기 PNG), `--frames-png`(출력 칸 크기 프레임을 딱 맞게 자른 PNG + `<이름>.frames.json`).
 - 그림에 둘러싸인 배경색은 지우고 `holes_removed`로 자리를 알립니다. 같은 색 장식이 지워졌으면 `--mask-override`의
   `protect_boxes`나 `--key-mode floodfill`로 지킵니다.
+  `protect_boxes`는 상자 안을 통째로 그대로 두므로 상자 안의 배경도 불투명하게 남습니다(`backdrop_in_protect_box`로 알림).
+- 지운 자리·남은 자리의 상자는 원본 화소 좌표(`box`)와 결과 시트 좌표(`out`)를 같이 적습니다. 큰 것부터 20곳이고,
+  `--all-boxes`면 전부입니다.
+- `pack --rename-map 이름.json`(`{"지금 이름": "새 이름"}`)으로 스프라이트 이름을 바꿉니다. `preview --zoom-edges`는 24곳까지
+  확대하며, `--focus 이름`으로 고르거나 `--all-zooms`로 모두 볼 수 있습니다.
 - 걷기·대기는 발 접지선(세로)과 머리 중심(가로)으로 프레임을 맞춥니다. 공격 등은 `--motion attack`으로 원래 움직임을 둡니다.
 - 시트 하나에 배율 하나입니다. 회복 프레임 높이 맞춤은 `--match-height 열`로만 합니다.
 - 기본은 손실 WebP(q85)입니다. 투명 픽셀 RGB=0은 `--lossless`에서만 보장합니다.
@@ -99,6 +104,8 @@ natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
   판의 변에 다른 색이 한 화소라도 걸치면 지우지 않습니다.
 - 테두리가 대부분 키색이면 투명한 곳이 있어도 배경으로 지웁니다. 이때는 `key_cut_with_clear_pixels`로 알립니다.
   가장자리에 꽉 차게 잘린 초록·마젠타 그림이 여기에 걸릴 수 있으니 `--key transparent`를 주세요.
+- 배경색을 띤 `extra_seeds`는 배경색을 띤 이웃만 지웁니다(키색 우세 20 초과). 아주 어둡게 그늘진 배경은 남을 수 있으니
+  `remove_boxes`로 지우세요. 배경색이 아닌 씨앗은 비슷한 색을 모두 지우므로 그림까지 번질 수 있습니다.
 - 배경색과 비슷한 색의 옷은 일부가 지워질 수 있습니다. `strip.png`를 확인하세요.
 - 여백 96px의 48px 별 마크는 gemini-watermark-remover 릴리스의 2K 크기와, 직접 잰 1248x832·1152x864·1344x756에서만
   그 자리를 압니다. 그 밖의 크기에서는 놓치거나 `watermark_candidate`로만 알릴 수 있습니다. 파일 기록이 없으면(다시 저장한

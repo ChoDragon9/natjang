@@ -48,6 +48,7 @@ class Options:
     frames_png: bool = False
     max_bytes: int | None = None
     clean_gaps: bool = False
+    all_boxes: bool = False
 
 
 @dataclass
@@ -90,16 +91,20 @@ def _keying(rgba: np.ndarray, name: str, options: Options) -> chroma.Keying:
     return keying
 
 
-def _hole_report(item: dict, cut: chroma.Cut) -> list[dict]:
+def _most(options: Options) -> int | None:
+    """How many places each list in the JSON holds; None = all."""
+    return None if options.all_boxes else int(limits.HOLES_LISTED.value)
+
+
+def _hole_report(item: dict, cut: chroma.Cut, most: int | None) -> list[dict]:
     """Say what was cleared inside the figures: from the colour alone, a gap and a gem look the same."""
-    most = int(limits.HOLES_LISTED.value)
 
     def summary(holes: list) -> dict:
         return {"count": len(holes), "pixels": sum(h["pixels"] for h in holes), "boxes": holes[:most]}
 
     def text(holes: list) -> str:
         return f"{len(holes)}곳({sum(h['pixels'] for h in holes)}화소)" \
-            + (f", 목록에는 큰 것부터 {most}곳만 있음" if len(holes) > most else "")
+            + (f", 목록에는 큰 것부터 {most}곳만 있음(--all-boxes 로 전부)" if most and len(holes) > most else "")
 
     findings = []
     item["holes_removed"] = summary(cut.removed)
@@ -134,18 +139,17 @@ def _see_through(item: dict, source: np.ndarray, keyed: np.ndarray, background: 
 
 
 def _left_behind(item: dict, keyed: np.ndarray, kind: str, protect: np.ndarray | None,
-                 mark_mask: np.ndarray | None) -> list[dict]:
+                 mark_mask: np.ndarray | None, most: int | None) -> list[dict]:
     """Say where strong key colour is still opaque. It may be art, so there is no verdict."""
     ignore = np.zeros(keyed.shape[:2], bool)
     for mask in (protect, mark_mask):
         if mask is not None:
             ignore |= mask
-    most = int(limits.HOLES_LISTED.value)
     total, count, spots = chroma.left_over(keyed, kind, ignore, most)
     if not total:
         return []
     item["key_leftover"] = {"pixels": total, "count": count, "boxes": spots}
-    listed = f", 목록에는 큰 것부터 {most}곳만 있음" if count > most else ""
+    listed = f", 목록에는 큰 것부터 {most}곳만 있음(--all-boxes 로 전부)" if most and count > most else ""
     return [finding(
         "key_leftover", f"배경색이 진하게 남은 화소가 있습니다: {count}곳({total}화소){listed}. 그림 색일 수도 있어 판정하지 않습니다.",
         level="note", value={"pixels": total, "count": count}, limit=limits.LEFTOVER_DOMINANCE,
@@ -277,7 +281,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     cut, mark, mark_mask, mark_findings, restored = _watermark(
         loaded.rgba, background, options.remove_mark, loaded.info["format"], keying, noted)
     keyed = cut.rgba
-    findings += mark_findings + _hole_report(item, cut)
+    findings += mark_findings + _hole_report(item, cut, _most(options))
     if background.kind in chroma.KEYS:
         findings += _see_through(item, restored, keyed, background, keying, mark_mask, cut.by_seed)
     elif keying.clean_gaps or keying.unmix is not None and keying.unmix.any():
@@ -286,7 +290,14 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
                                 next_action="투명 배경 입력에는 이 옵션을 빼세요."))
     if loaded.name in options.overrides:
         item["mask_override"] = {"protected_px": int(keying.protect.sum()), "removed_px": int(keying.remove.sum()),
-                                 "seeded_px": cut.seeded}
+                                 "seeded_px": cut.seeded, "seeds": cut.seeds,
+                                 "protected_backdrop_px": cut.protected_backdrop}
+        if cut.protected_backdrop:
+            findings.append(finding(
+                "backdrop_in_protect_box",
+                f"protect_boxes 안에 바깥 배경과 이어진 배경색이 {cut.protected_backdrop}화소 있어 불투명하게 남았습니다.",
+                level="note", value=cut.protected_backdrop,
+                next_action="protect_boxes 는 상자 안 화소를 모두 그대로 둡니다. 상자를 그림 안쪽으로 줄이거나 작은 상자 여러 개로 나누세요."))
     detected_mark = mark is not None and "removed" in mark
     item["watermark"] = mark if detected_mark else None
     item["watermark_candidate"] = None if detected_mark else mark
@@ -348,14 +359,21 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
                 value={**item["specks_removed"], "min_cc_px": options.min_cc_px},
                 next_action="strip.png에서 반짝이나 파편 같은 이펙트가 지워지지 않았는지 확인하세요."))
 
-    crowded = {f"r{f.row}c{f.col}": n for f in frames if (n := segment.pose_blobs(f.mask)) > 1}
+    crowded, xs, ys = {}, segment.edges(width, cols), segment.edges(height, rows)
+    for f in frames:
+        pieces = segment.pose_blobs(f.mask)
+        if len(pieces) > 1:  # boxes in source px, like every other box in the item
+            left, top = xs[f.col] + f.x, ys[f.row] + f.y
+            item.setdefault("several_figures", []).append(
+                {"cell": f"r{f.row}c{f.col}", "boxes": [[left + x, top + y, w, h] for x, y, w, h in pieces]})
+            crowded[f"r{f.row}c{f.col}"] = len(pieces)
     if crowded:
         listed = ", ".join(f"{name}({n}개)" for name, n in list(crowded.items())[:8])
         findings.append(finding(
             "several_figures",
             f"한 칸에 큰 덩어리가 둘 이상입니다: {listed}. 프레임 시트가 아니거나(파츠 시트·아틀라스) 격자가 틀렸을 수 있습니다.",
             value=max(crowded.values()), limit=limits.POSE_BLOB_SHARE,
-            next_action="--grid 를 확인하세요. 파츠 시트·아틀라스면 결과를 쓰지 마세요. 몸에서 떨어진 무기·이펙트라면 strip.png를 확인한 뒤 쓰면 됩니다."))
+            next_action="items[].several_figures 의 상자로 어떤 덩어리인지 보세요. --grid 를 확인하세요. 파츠 시트·아틀라스면 결과를 쓰지 마세요. 몸에서 떨어진 무기·이펙트라면 strip.png를 확인한 뒤 쓰면 됩니다."))
 
     for frame in frames:  # margin of zero against the sheet or the cell
         xs, ys = segment.edges(width, cols), segment.edges(height, rows)
@@ -371,7 +389,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
 
     if background.kind in chroma.KEYS:
         item["chroma_fringe"] = round(chroma.fringe_share(keyed, background.kind, keying.protect), 5)
-        findings += _left_behind(item, keyed, background.kind, keying.protect, mark_mask)
+        findings += _left_behind(item, keyed, background.kind, keying.protect, mark_mask, _most(options))
         material = chroma.key_like_material(keyed, background.kind, keying.protect)
         if material > limits.KEY_MATERIAL_SHARE.value:
             findings.append(finding(
@@ -430,6 +448,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         findings.append(finding("art_lost", f"출력에서 그림이 사라진 칸: {', '.join(gone)}", level="fail",
                                 next_action="--padding 과 프리셋을 확인하세요."))
     item["centroid_drift_px"] = placement.drift
+    _add_out_boxes(item, placement, segment.edges(width, cols), segment.edges(height, rows))
     views = {key: qa.game_view(value) for key, value in placement.cells.items()}
 
     rows_report = {}
@@ -464,6 +483,35 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     return Sheet(item, findings, cols, rows, directions, placement, keyed, marks)
 
 
+def _moved(placement: anchor.Placement, key: tuple[int, int], box: list, xs: list, ys: list, crop: tuple) -> list | None:
+    """A source box in the output cell, relative to crop (x, y, w, h) and clipped to it."""
+    x, y, *size = box
+    x0, y0, x1, y1 = placement.moves[key]([x - xs[key[1]], y - ys[key[0]], *size])
+    x0, y0 = max(0, math.floor(x0) - crop[0]), max(0, math.floor(y0) - crop[1])
+    x1, y1 = min(crop[2], math.ceil(x1) - crop[0]), min(crop[3], math.ceil(y1) - crop[1])
+    return [x0, y0, x1 - x0, y1 - y0] if x0 < x1 and y0 < y1 else None
+
+
+def _drawn(cell: np.ndarray) -> tuple[int, int, int, int] | None:
+    ys, xs = np.nonzero(cell[..., 3])
+    if not len(ys):
+        return None
+    left, top = int(xs.min()), int(ys.min())
+    return left, top, int(xs.max()) + 1 - left, int(ys.max()) + 1 - top
+
+
+def _add_out_boxes(item: dict, placement: anchor.Placement, xs: list, ys: list) -> None:
+    """Listed source boxes also get their place in the output sheet: every frame has its own shift."""
+    crops = {key: crop for key, cell in placement.cells.items() if (crop := _drawn(cell))}
+    wide, high = placement.out_cell
+    for name in ("holes_removed", "holes_kept", "key_leftover"):
+        for spot in (item.get(name) or {}).get("boxes", []):
+            spot["out"] = []
+            for (r, c), crop in crops.items():
+                if moved := _moved(placement, (r, c), spot["box"], xs, ys, crop):
+                    spot["out"].append([c * wide + crop[0] + moved[0], r * high + crop[1] + moved[1], *moved[2:]])
+
+
 def _png(rgba: np.ndarray) -> bytes:
     buffer = io.BytesIO()
     Image.fromarray(rgba).save(buffer, "PNG")
@@ -477,19 +525,12 @@ def _frame_files(sheet: Sheet, stem: str, options: Options) -> dict[str, bytes]:
     xs, ys = segment.edges(width, sheet.cols), segment.edges(height, sheet.rows)
     files, frames = {}, []
     for (r, c), cell in sorted(placement.cells.items()):
-        py, px = np.nonzero(cell[..., 3])
-        if not len(py):
+        crop = _drawn(cell)
+        if crop is None:
             continue
-        ox, oy = int(px.min()), int(py.min())
-        w, h = int(px.max()) + 1 - ox, int(py.max()) + 1 - oy
-        regions = []
-        for mark in sheet.marks:
-            x, y, *size = mark["box"]
-            x0, y0, x1, y1 = placement.moves[(r, c)]([x - xs[c], y - ys[r], *size])
-            x0, y0 = max(0, math.floor(x0) - ox), max(0, math.floor(y0) - oy)
-            x1, y1 = min(w, math.ceil(x1) - ox), min(h, math.ceil(y1) - oy)
-            if x0 < x1 and y0 < y1:
-                regions.append({"kind": mark["kind"], "box": [x0, y0, x1 - x0, y1 - y0]})
+        ox, oy, w, h = crop
+        regions = [{"kind": mark["kind"], "box": box} for mark in sheet.marks
+                   if (box := _moved(placement, (r, c), mark["box"], xs, ys, crop))]
         direction = sheet.directions[r]
         name = f"{safe_stem(direction)}_{c}.png"
         files[f"{folder}/{name}"] = _png(cell[oy:oy + h, ox:ox + w])
@@ -510,6 +551,7 @@ def metrics(item: dict) -> dict:
     holes = item.get("holes_removed") or {}
     return {"key_color": item.get("chroma"), "key_estimate": item.get("key_estimate"),
             "holes_removed": holes.get("count"), "holes_removed_px": holes.get("pixels"),
+            "seeded_px": (item.get("mask_override") or {}).get("seeded_px"),
             "chroma_fringe": item.get("chroma_fringe"),
             "key_leftover_px": (item.get("key_leftover") or {}).get("pixels", 0 if item.get("chroma_fringe") is not None else None),
             "alpha0_rgb_nonzero": item.get("webp", {}).get("alpha0_rgb_nonzero"),

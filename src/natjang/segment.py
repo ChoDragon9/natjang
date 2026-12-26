@@ -25,14 +25,16 @@ def art_mask(rgba: np.ndarray) -> np.ndarray:
     return rgba[..., 3] >= limits.EMPTY_ALPHA.value
 
 
-def pose_blobs(mask: np.ndarray) -> int:
-    """How many connected pieces are big enough to be a pose of their own (S52)."""
+def pose_blobs(mask: np.ndarray) -> list[list[int]]:
+    """[x, y, w, h] of each connected piece big enough to be a pose of its own (S52), largest first."""
     labels, count = ndimage.label(mask, structure=EIGHT)
     if not count:
-        return 0
+        return []
     sizes = np.bincount(labels.ravel())[1:]
     seed = max(limits.POSE_BLOB_MIN.value, limits.POSE_BLOB_SHARE.value * sizes.max())
-    return int((sizes >= seed).sum())
+    spots = ndimage.find_objects(labels)
+    return [[int(xs.start), int(ys.start), int(xs.stop - xs.start), int(ys.stop - ys.start)]
+            for ys, xs in (spots[i] for i in np.argsort(-sizes, kind="stable") if sizes[i] >= seed)]
 
 
 def edges(length: int, parts: int) -> list[int]:

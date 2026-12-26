@@ -154,9 +154,21 @@ def _pick(everything: list[dict]) -> list[dict]:
     return first + edges[:MAX_CROPS - len(first)]
 
 
-def zoom_picture(pages, sprites: dict, bg: str) -> tuple[bytes | None, dict]:
+def _focused(sprites: dict, animations: dict, focus: list[str]) -> dict:
+    """The sprites named, or belonging to an animation named."""
+    chosen = set()
+    for name in focus:
+        if name not in sprites and name not in animations:
+            raise NatjangError("focus_not_found", f"--focus: 그런 스프라이트나 동작이 없습니다: {name}",
+                               "manifest의 sprites, animations 에 있는 이름을 그대로 적으세요.")
+        chosen |= {name} if name in sprites else set()
+        chosen |= set(animations[name]["frames"]) if name in animations else set()
+    return {name: s for name, s in sprites.items() if name in chosen}
+
+
+def zoom_picture(pages, sprites: dict, bg: str, every: bool = False) -> tuple[bytes | None, dict]:
     everything = _candidates(pages, sprites)
-    shown = _pick(everything)
+    shown = everything if every else _pick(everything)
     counts = {g: {"shown": sum(c["group"] == g for c in shown), "of": sum(c["group"] == g for c in everything)}
               for g in ("regions", "key_art", "edges")}
     listed = []
@@ -164,7 +176,11 @@ def zoom_picture(pages, sprites: dict, bg: str) -> tuple[bytes | None, dict]:
         return None, {"shown": 0, "of": 0, "by_kind": counts, "crops": listed}
     side, step_x, step_y = WINDOW * ZOOM, WINDOW * ZOOM + SPACE, WINDOW * ZOOM + SPACE + LABEL
     columns = min(COLUMNS, len(shown))
-    sheet = Image.new("RGB", (columns * step_x, -(-len(shown) // columns) * step_y))
+    size = (columns * step_x, -(-len(shown) // columns) * step_y)
+    if size[0] * size[1] > limits.MAX_PIXELS.value:  # it could not be opened again
+        raise NatjangError("preview_too_large", f"확대할 곳이 {len(shown)}군데라 한 장에 그릴 수 없습니다.",
+                           "--focus 로 스프라이트를 고르거나 --all-zooms 를 빼세요.")
+    sheet = Image.new("RGB", size)
     draw = ImageDraw.Draw(sheet)
     for i, c in enumerate(shown):
         s = sprites[c["sprite"]]
@@ -195,6 +211,8 @@ def run(args) -> dict:
     out, source = Path(args.out), Path(args.manifest)
     if out.suffix.lower() != ".png":
         args.usage_error("--out 은 .png 로 끝나야 합니다")
+    if (args.focus or args.all_zooms) and not args.zoom_edges:
+        args.usage_error("--focus 와 --all-zooms 는 --zoom-edges 와 함께 씁니다")
     image = Path(args.image)
     if not image.is_file():
         raise NatjangError("input_missing", f"파일이 없습니다: {image}", "경로를 확인하세요.")
@@ -220,14 +238,15 @@ def run(args) -> dict:
         targets[beside("strip")], strip_factor = strips_picture(pages, sprites, animations, args.bg)
         item.update(strip=str(beside("strip")), strip_shrunk_by=strip_factor, strip_rows=list(animations))
     if args.zoom_edges:
-        zoom, item["zoom"] = zoom_picture(pages, sprites, args.bg)
+        looked = _focused(sprites, animations, args.focus) if args.focus else sprites
+        zoom, item["zoom"] = zoom_picture(pages, looked, args.bg, args.all_zooms)
         if zoom:
             targets[beside("zoom")] = zoom
             item["zoom"]["output"] = str(beside("zoom"))
             if item["zoom"]["shown"] < item["zoom"]["of"]:
                 findings.append(finding("zoom_partial", f"확대할 곳 {item['zoom']['of']}군데 중 "
                                         f"{item['zoom']['shown']}군데만 보여 줍니다.", level="note",
-                                        next_action="zoom.by_kind 에서 빠진 종류를 확인하세요."))
+                                        next_action="zoom.by_kind 에서 빠진 종류를 보고 --focus 이름 이나 --all-zooms 로 나머지를 확인하세요."))
     if factor > 1 or item.get("strip_shrunk_by", 1) > 1:
         findings.append(finding("preview_shrunk", "그림이 커서 줄여 그렸습니다. 1px 문제는 보이지 않을 수 있습니다.", level="note",
                                 next_action="--zoom-edges 나 아틀라스 원본을 보세요."))

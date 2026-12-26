@@ -15,9 +15,9 @@ KEYS = {"protect_boxes": 4, "remove_boxes": 4, "extra_seeds": 2, "unmix_boxes": 
 
 @dataclass
 class Override:
-    protect_boxes: list = field(default_factory=list)  # never made transparent or recoloured by keying
+    protect_boxes: list = field(default_factory=list)  # every pixel stays as it is, backdrop inside the box included
     remove_boxes: list = field(default_factory=list)   # alpha 0
-    extra_seeds: list = field(default_factory=list)    # remove the region of similar colour around the point
+    extra_seeds: list = field(default_factory=list)    # remove the region of similar colour around the point (see chroma._seeded)
     unmix_boxes: list = field(default_factory=list)    # key mixed into art here becomes transparency
 
 

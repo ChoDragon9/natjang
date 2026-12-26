@@ -101,6 +101,8 @@ def build_parser() -> Parser:
     shared.add_argument("--mask-override", metavar="FILE", help="지킬 상자, 지울 상자, 추가 씨앗, 반투명으로 풀 상자를 적은 JSON")
     shared.add_argument("--clean-gaps", action="store_true",
                         help="진하게 남은 배경색(주로 좁은 틈)을 모두 반투명으로 바꿈 (선명한 초록·마젠타 그림도 비침)")
+    shared.add_argument("--all-boxes", action="store_true",
+                        help=f"holes_removed, holes_kept, key_leftover 의 자리를 {int(limits.HOLES_LISTED.value)}곳에서 끊지 않고 모두 적음")
     shared.add_argument("--min-cc-px", type=_ranged(int, 1, 100000), metavar="N",
                         help="프레임에서 N화소보다 작은 조각을 지움 (기본 끔, 가장 큰 조각은 남김)")
     shared.add_argument("--baseline-align", choices=anchor.ALIGNMENTS,
@@ -157,7 +159,7 @@ def _options(args) -> pipeline.Options:
         hole_min_px=args.hole_min_px, despill=args.despill, min_cc_px=args.min_cc_px,
         baseline_align=args.baseline_align, keyed_png=getattr(args, "keyed_png", False),
         frames_png=getattr(args, "frames_png", False), max_bytes=getattr(args, "max_bytes", None),
-        clean_gaps=args.clean_gaps)
+        clean_gaps=args.clean_gaps, all_boxes=args.all_boxes)
 
 
 def _check_out_dir(out_dir: Path, source: Path) -> None:
