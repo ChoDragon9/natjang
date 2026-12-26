@@ -177,3 +177,22 @@ def test_check_is_quiet_about_an_older_manifest_without_a_hash(run, capsys, tmp_
     with Image.open(atlas) as opened:
         opened.convert("RGBA").save(atlas, compress_level=1)
     assert "atlas_changed" not in _check(capsys, listing)[1]
+
+
+def _with_pixel_on_the_edge(alpha):
+    cell = synth.character(1)
+    cell.putpixel((0, 120), (90, 60, 40, alpha))
+    return synth.sheet([[cell]], background=None)
+
+
+def _edge(run, image):
+    result = run(image, "--grid", "1x1", "--motion", "other")
+    return [w["level"] for w in result.payload["warnings"] if w["code"] == "touches_edge"]
+
+
+def test_a_faint_stray_pixel_on_the_edge_is_only_noted(run):
+    assert _edge(run, _with_pixel_on_the_edge(60)) == ["note"]
+
+
+def test_a_solid_pixel_on_the_edge_still_warns(run):
+    assert _edge(run, _with_pixel_on_the_edge(200)) == ["warn"]

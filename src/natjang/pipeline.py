@@ -772,10 +772,18 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         left, right = frame.x + fx.min(), frame.x + fx.max() + 1
         top, bottom = frame.y + fy.min(), frame.y + fy.max() + 1
         if left <= 0 or top <= 0 or right >= cw or bottom >= ch:
-            findings.append(finding("touches_edge", f"r{frame.row}c{frame.col}: 그림이 칸 경계에 닿거나 넘습니다.",
-                                    level="note" if full else "warn",
-                                    next_action="불투명한 타일·배경이면 정상입니다." if full
-                                    else "잘린 부분이 없는지 원본을 확인하세요."))
+            # cut art is solid at the edge; a stray faint pixel there (key or compression residue) is not
+            X, Y = fx + frame.x, fy + frame.y
+            at_edge = (X <= 0) | (Y <= 0) | (X >= cw - 1) | (Y >= ch - 1)
+            solid = frame.rgba[fy, fx, 3] >= limits.SOLID_ALPHA.value
+            faint = bool(solid.any() and not (solid & at_edge).any())
+            findings.append(finding(
+                "touches_edge", f"r{frame.row}c{frame.col}: "
+                + ("옅은 화소만 칸 경계에 닿습니다." if faint else "그림이 칸 경계에 닿거나 넘습니다."),
+                level="note" if full or faint else "warn",
+                next_action="불투명한 타일·배경이면 정상입니다." if full
+                else "빛·연기처럼 옅게 끝나는 그림이 잘리지 않았는지만 보세요." if faint
+                else "잘린 부분이 없는지 원본을 확인하세요."))
 
     findings += _key_report(item, keyed, background, keying.protect, mark_mask, _most(options),
                                 keying.clean_gaps or bool(keying.seeds))
