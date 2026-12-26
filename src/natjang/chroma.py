@@ -184,7 +184,8 @@ def _seeded(rgba: np.ndarray, seeds: list, protect: np.ndarray, kind: str) -> li
     result = []
     for x, y in seeds:
         held = leaning is not None and bool(leaning[y, x])
-        colour = around[y, x] if held and tinted[y, x] else rgb[y, x]
+        # the median only stands in for a pixel that does not lean itself: in a narrow pocket it is the art around it
+        colour = around[y, x] if held and own[y, x] <= limits.FRINGE_DOMINANCE.value else rgb[y, x]
         near = (np.linalg.norm(rgb - colour, axis=2) <= limits.KEY_TOLERANCE.value) & (rgba[..., 3] > 0) & ~protect
         near[y, x] = (rgba[y, x, 3] > 0) & ~protect[y, x]  # the clicked pixel may be an outlier
         region, spared = _region_at(near, x, y), 0

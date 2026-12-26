@@ -295,3 +295,19 @@ def test_a_seed_in_a_two_pixel_slit_stays_in_it(run, tmp_path):
     result = run(image, "--grid", "1x1", "--mask-override", _override(tmp_path, {"extra_seeds": [[120, 110]]}))
     seed = result.item["mask_override"]["seeds"][0]
     assert seed["key_coloured"] and seed["removed_px"] == 80
+
+
+@pytest.mark.parametrize("background,art,gap", [
+    (synth.MAGENTA, (200, 80, 160), [200, 150, 201, 169]),
+    (synth.GREEN, (110, 140, 60), [180, 200, 209, 201]),
+    (synth.MAGENTA, (200, 80, 160), [200, 200, 202, 202]),
+])
+def test_a_seed_in_a_narrow_pocket_takes_the_pocket_not_the_art_around_it(run, tmp_path, background, art, gap):
+    image = Image.new("RGB", (512, 512), background)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([100, 100, 399, 399], fill=art)  # the art itself leans to the key
+    draw.rectangle(gap, fill=background)
+    area = (gap[2] - gap[0] + 1) * (gap[3] - gap[1] + 1)
+    result = run(image, "--grid", "1x1", "--key-mode", "floodfill", "--mask-override",
+                 _override(tmp_path, {"extra_seeds": [[gap[0] + 1, gap[1] + 1]]}))
+    assert result.item["mask_override"]["seeds"][0]["removed_px"] == area
