@@ -13,7 +13,7 @@ import tempfile
 from importlib import resources
 from pathlib import Path
 
-from . import __version__, anchor, atlas, inputs, limits, manifest, override, pack, pipeline, report
+from . import __version__, anchor, atlas, inputs, limits, manifest, override, pack, pipeline, rects, report
 from .report import NatjangError
 
 
@@ -120,6 +120,8 @@ def build_parser() -> Parser:
     shared.add_argument("--fps", type=_ranged(float, 1, 50), default=float(limits.DEFAULT_FPS.value))
     shared.add_argument("--parts", action="store_true",
                         help="따로 떨어진 파츠 그림: 격자·프레임 검사를 끄고 배경 제거와 별 마크만 봄. process는 배경 지운 PNG만 저장")
+    shared.add_argument("--rects", metavar="FILE",
+                        help="파츠 이름과 위치 목록(JSON)대로 파츠 시트 한 장을 자름 (--parts 를 켬)")
     shared.add_argument("--erode-edge", type=_ranged(int, 1, 8), metavar="N",
                         help="배경을 지운 뒤 윤곽을 N화소 깎음 (기본 끔, 가는 선은 사라질 수 있음)")
     shared.add_argument("--max-files", type=_ranged(int, 1, 100000), metavar="N",
@@ -146,6 +148,12 @@ def build_parser() -> Parser:
                          help="시트 파일이 N바이트를 넘으면 경고 (기본값 없음)")
     process.add_argument("--q", type=_ranged(int, *pack.Q_RANGE), default=85, help="손실 WebP 품질 82~86")
     process.add_argument("--lossless", action="store_true", help="무손실 WebP (투명 화소 RGB=0 보장)")
+
+    back = commands.add_parser("assemble", allow_abbrev=False, help="자른 파츠를 원래 자리에 다시 붙임")
+    back.add_argument("parts_json", help="process --rects 가 쓴 <이름>.parts.json")
+    back.add_argument("--out", required=True, help="새 시트 PNG")
+    back.add_argument("--force", action="store_true", help="이미 있는 --out 덮어쓰기")
+    back.add_argument("--json", action="store_true")
 
     build = commands.add_parser("manifest", allow_abbrev=False, help="출력 폴더의 manifest.json 재생성·검증")
     build.add_argument("folder")
@@ -179,6 +187,8 @@ _UNUSED = {"parts": {"motion": "walk", "cadence": "contact", "preset": "char", "
 
 def _conflict(args) -> str | None:
     """Options that --parts or --keyed-png-only would silently ignore."""
+    if getattr(args, "rects", None) is not None and getattr(args, "keyed_png_only", False):
+        return "--rects 는 파츠 PNG와 목록도 쓰므로 --keyed-png-only 와 함께 쓸 수 없습니다"
     sheet_only = ("frames_png", "max_bytes", "lossless", "cell")
     frame_only = ("grid", "frames", "directions", "match_height", "fade_warn", "min_cc_px", "baseline_align")
     for mode, ignored in (("parts", sheet_only + frame_only), ("keyed_png_only", sheet_only)):
@@ -306,6 +316,12 @@ def run(args) -> dict:
     sources = inputs.collect(args.input, max_files=args.max_files,
                              max_bytes=args.max_mb * 1024 * 1024 if args.max_mb else None)
     protected = {s.origin for s in sources} | {Path(args.input).resolve()}
+    if args.rects is not None:
+        if Path(args.input).is_dir() or len(sources) != 1 or sources[0].origin != Path(args.input).resolve():
+            raise NatjangError("rects_need_one_image", "--rects 는 그림 파일 한 장에만 씁니다.", "시트마다 목록을 따로 주세요.")
+        path = Path(args.rects)
+        options.rects = rects.parse(atlas.read_json(path))
+        protected.add(path.resolve())
     if args.mask_override:
         path = Path(args.mask_override)
         options.overrides = override.load(path, [s.name for s in sources])
@@ -328,6 +344,8 @@ def run(args) -> dict:
                 files = pipeline.render(sheet, stem, options, packed=command == "process")
                 old = []
                 if keyed_only:
+                    if options.rects is not None and args.force and command == "process":
+                        old = _previous_parts(out_dir, stem, protected)
                     if f"{stem}_keyed.png" not in files and (out_dir / f"{stem}_keyed.png").exists():
                         sheet.findings.append(report.finding(
                             "stale_output", f"이번에는 {stem}_keyed.png를 만들지 못했고, 이전 실행의 파일이 출력 폴더에 남아 있습니다.",
@@ -341,12 +359,12 @@ def run(args) -> dict:
                         "stale_output", "이번에는 시트를 만들지 못했고, 이전 실행의 결과가 출력 폴더에 남아 있습니다.",
                         next_action="그 파일을 쓰지 마세요. --force 로 다시 실행하면 지웁니다."))
                 written = _write(out_dir, files, protected, args.force)
-                _remove_stale(old, written, out_dir, stem)
+                _remove_stale(old if f"{stem}_keyed.png" in files or not keyed_only else [], written, out_dir, stem)
                 outputs += written
                 wrote_sheet = wrote_sheet or f"{stem}.meta.json" in files
                 if "previews" in sheet.item:
                     sheet.item["previews"] = [str(out_dir / n) for n in sheet.item["previews"]]
-                for name in ("output", "keyed_png", "frames_json"):
+                for name in ("output", "keyed_png", "frames_json", "parts_json"):
                     if name in sheet.item:
                         sheet.item[name] = str(out_dir / sheet.item[name])
             sheet.item["metrics"] = pipeline.metrics(sheet.item)
@@ -372,6 +390,34 @@ def run(args) -> dict:
         payload["manifest"] = str(out_dir / "manifest.json")
         outputs.append(payload["manifest"])
     return payload
+
+
+def _previous_parts(out_dir: Path, stem: str, protected: set[Path]) -> list[Path]:
+    """Part files an earlier run listed for this sheet; with --force the ones not rewritten are removed."""
+    listing = out_dir / f"{stem}{rects.SUFFIX}"
+    try:
+        data = json.loads(listing.read_text(encoding="utf-8"))
+        if data.get("generator") != manifest.GENERATOR:
+            return []
+        paths = rects.listed_files(data, out_dir)
+    except (OSError, ValueError, AttributeError, RecursionError, NatjangError):
+        return []
+    folder = out_dir / f"{stem}_parts"
+    return [p for p in paths if p.parent == folder and p.resolve() not in protected]
+
+
+def run_assemble(listing: str, out: str, force: bool) -> dict:
+    path, target = Path(listing), Path(out)
+    if target.suffix.lower() != ".png":
+        raise NatjangError("bad_out", "--out 은 .png 로 끝나야 합니다.", "PNG 이름을 주세요.")
+    data = atlas.read_json(path)
+    canvas, findings, paths = rects.assemble(data, path.parent)
+    protected = {path.resolve()} | {p.resolve() for p in paths}
+    written = _write(target.parent, {target.name: rects.png(canvas)}, protected, force)
+    item = {"file": path.name, "size": data["size"], "output": str(target), "parts": {"count": len(paths)},
+            "status": report.status_of(findings)}
+    return {"status": item["status"], "command": "assemble", "items": [item],
+            "warnings": [{**f, "file": path.name} for f in findings], "outputs": written}
 
 
 def run_manifest(folder: str) -> dict:
@@ -404,6 +450,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if getattr(args, "key_mode", None) == "floodfill" and (args.hole_threshold, args.hole_min_px) != (None, None):
         parser.error("--hole-threshold 와 --hole-min-px 는 --key-mode holes 에서만 씁니다")
+    if getattr(args, "rects", None) is not None:
+        args.parts = True
     if conflict := _conflict(args):
         parser.error(conflict)
     if args.command == "guide":
@@ -416,6 +464,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "manifest":
             payload = run_manifest(args.folder)
+        elif args.command == "assemble":
+            payload = run_assemble(args.parts_json, args.out, args.force)
         else:
             payload = atlas.run(args) if args.command in ("pack", "preview") else run(args)
     except (NatjangError, OSError, MemoryError) as error:

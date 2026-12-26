@@ -14,6 +14,8 @@ natjang process sheet.png --out-dir out --grid 4x4 --directions S,W,E,N --lossle
 natjang manifest out --json                           # manifest.json 재생성·검증
 natjang process sheet.png --out-dir out --frames-png --keyed-png --json
 natjang process parts/ --out-dir out --parts --max-files 500 --json   # 파츠: 배경 지운 PNG만
+natjang process atlas.png --out-dir out --rects parts.json --json      # 위치 목록대로 자르기
+natjang assemble out/atlas.parts.json --out new.png --json             # 원래 자리에 다시 붙이기
 natjang pack out --out atlas/atlas.webp --json        # 아틀라스 + atlas.json
 natjang pack --check atlas/atlas.json --json          # 쓰지 않고 검사
 natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zoom-edges --json
@@ -69,7 +71,10 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 - 격자는 생략하면 추정합니다. 알고 있으면 반드시 `--grid 열x행`으로 주세요.
 - 걷기 시트가 "중립, 왼발, 중립, 오른발" 순서면 `--cadence neutral`을 주세요.
 - 뼈대용 파츠 시트·조각 그림은 `--parts`로 넣으세요. 격자·프레임 검사를 끄고 배경 제거와 별 마크만 봅니다(`parts_checks_off`).
-  이때 pass는 그 둘만 뜻하니 그렇게 알리세요. 애니메이션 프레임 시트의 경고를 없애려고 쓰지 마세요. 파츠별로 나누거나 재조립하지는 않습니다.
+  이때 pass는 그 둘만 뜻하니 그렇게 알리세요. 애니메이션 프레임 시트의 경고를 없애려고 쓰지 마세요.
+- 파츠 위치 목록이 있으면 `--rects 목록.json`을 주세요. 목록이 없으면 지어내지 말고 사용자에게 달라고 하세요. `part_cut`,
+  `art_outside_parts`, `empty_part`는 목록이 시트와 맞지 않는다는 뜻이니 `value`의 이름과 상자를 보여 주세요.
+  고친 파츠는 크기를 바꾸지 말고 저장한 뒤 `natjang assemble`로 다시 붙입니다.
 - `--parts` 없이 `several_figures`가 나오면 `items[].several_figures[].boxes`(원본 화소)로 어떤 덩어리인지 보고 격자부터 확인하고, 파츠 시트라면 결과를 쓰지 말고 `--parts`로 다시 돌리세요.
   떨어진 무기·이펙트가 있는 정상 프레임도 이 경고를 받으니 `strip.png`로 가르세요. 경고가 없다고 파츠 시트가 아닌 것은 아닙니다.
 - `key_cut_with_clear_pixels`는 투명한 곳이 있는 입력에서 키색을 지웠다는 뜻입니다. `strip.png`에서 빠진 곳을 확인하세요.

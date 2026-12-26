@@ -41,6 +41,8 @@ natjang process sheet.png --out-dir out --frames-png       # 프레임별 PNG와
 natjang pack out --out atlas/atlas.webp --json              # 아틀라스와 atlas.json
 natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/preview.png --zoom-edges
 natjang process parts/ --out-dir out --parts --max-files 500    # 따로 떨어진 파츠: 배경 지운 PNG만
+natjang process atlas.png --out-dir out --rects parts.json       # 파츠 시트를 위치 목록대로 자르기
+natjang assemble out/atlas.parts.json --out new.png              # 고친 파츠를 원래 자리에 다시 붙이기
 natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
 ```
 
@@ -65,6 +67,12 @@ natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
 - `--parts`는 파츠 시트·조각 그림용입니다. 격자·프레임 검사를 끄고 배경 제거와 별 마크만 보며, 배경 지운 PNG만 저장합니다.
   끈 동안은 빈 칸, 잘린 그림(`touches_edge`), 같은 프레임, 틀린 격자를 알려 주지 않습니다. 쓰이지 않을 옵션(`--grid`,
   `--motion`, `--preset`, `--padding` 등)을 함께 주면 거부합니다.
+- `--rects 목록.json`은 파츠 시트 한 장을 목록대로 자릅니다(`--parts`가 켜짐). 목록은
+  `{"parts":[{"name":"head","x":0,"y":0,"w":64,"h":64}]}` 또는 TexturePacker·PixiJS·Aseprite JSON이고, 좌표는 왼쪽 위가
+  (0,0)인 원본 화소입니다. `<이름>_parts/`에 상자 크기 그대로의 PNG, `<이름>.parts.json`에 위치가 남습니다. 상자가 그림을
+  가로지르면 `part_cut`, 어느 상자에도 없는 그림은 `art_outside_parts`, 빈 상자는 `empty_part`로 경고합니다.
+- `natjang assemble <이름>.parts.json --out 새시트.png`는 파츠를 원래 자리에 다시 붙입니다. 파츠 PNG는 고쳐도 되지만 크기를
+  바꾸면 안 됩니다. 겹친 상자는 목록에서 뒤에 있는 파츠가 위입니다. 상자 밖은 투명합니다.
 - `--erode-edge N`(1~8)은 배경을 지운 뒤 윤곽을 N화소 깎습니다. 디스필 뒤에도 남는 얇은 테용입니다. 빈 화소 둘레만 깎으므로 안쪽의 반투명한 곳은 번지지 않고, 칸 경계 검사는 깎기 전
   그림으로 합니다. 구멍은 그만큼 커지고,
   폭 2N 이하의 선과 조각은 사라집니다(사라진 조각 수를 `edge_eroded`로 알림). 테가 N보다 넓으면 남습니다.
@@ -109,7 +117,7 @@ natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
   `rows.*.colour_l1_to_median`으로 보고만 합니다. 놓치는 경우: 옷 색이 같은 다른 인물, 같은 색을 다른 자리에 칠한 인물,
   행 전체가 다른 인물. 행의 절반 이상이 바뀌면 값이 비슷해지거나 오히려 정상 프레임이 커집니다.
   정상인데 커지는 경우: 큰 이펙트, 명암이나 색조의 작은 변화(다른 인물보다 크게 나올 수도 있습니다).
-- 파츠 시트·아틀라스를 파츠별로 나누거나 재조립하지 않습니다. `--parts`로 배경 제거와 별 마크 확인만 합니다. `--parts` 없이는 한 칸에 큰 덩어리가 둘 이상이면 `several_figures`로 경고합니다.
+- 파츠 위치를 스스로 찾지는 않습니다. `--rects`에 목록을 주어야 파츠별로 자릅니다. 회전해 담은 조각과 Spine `.atlas` 형식은 읽지 않습니다. `--parts` 없이는 한 칸에 큰 덩어리가 둘 이상이면 `several_figures`로 경고합니다.
   모두 잡지는 못합니다. 조각 하나가 훨씬 크거나(나머지가 그 20% 미만), 추정한 격자가 조각을 칸마다 하나씩 나누면 통과할 수 있습니다.
   몸에서 떨어진 큰 무기나 이펙트가 있는 정상 프레임은 같은 경고를 받습니다.
 - 테두리가 대부분 투명한 그림의 초록·마젠타는 남기고 `key_colour_kept`로 알립니다. 지우려면 `--key green` 또는 `--key magenta`를 주세요.

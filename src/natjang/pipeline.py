@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from . import anchor, chroma, inputs, limits, manifest, override, pack, preview, qa, record, segment, watermark
+from . import anchor, chroma, inputs, limits, manifest, override, pack, preview, qa, record, rects, segment, watermark
 from .report import NatjangError, finding, status_of
 
 DIRECTIONS_8 = ["S", "SW", "W", "NW", "N", "NE", "E", "SE"]
@@ -52,6 +52,7 @@ class Options:
     keyed_only: bool = False     # write the keyed PNG and nothing else
     parts: bool = False          # separate parts, not animation frames: keying and mark checks only
     erode_edge: int | None = None
+    rects: list | None = None     # rects.Part list: cut the parts sheet by it
 
 
 @dataclass
@@ -292,6 +293,8 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
 def analyse(source: inputs.Source, options: Options) -> Sheet:
     loaded = inputs.decode(source)
     height, width = loaded.rgba.shape[:2]
+    if options.rects is not None:
+        rects.inside(options.rects, width, height)
     item = {"file": loaded.name, "size": [width, height], "source": loaded.info,
             "has_alpha_used": bool((loaded.rgba[..., 3] < 255).any()),
             "bytes_before": loaded.bytes_before, "watermark_removed": False, "watermark": None}
@@ -372,6 +375,9 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
 
     if options.parts:
         findings += _key_report(item, keyed, background, keying.protect, mark_mask, _most(options))
+        if options.rects is not None:
+            item["parts"], found = rects.check(keyed, options.rects, mark_mask)
+            findings += found
         return Sheet(item, findings, keyed=keyed)
 
     drawn = segment.art_mask(whole)
@@ -668,6 +674,9 @@ def render(sheet: Sheet, stem: str, options: Options, *, packed: bool) -> dict[s
         if packed and sheet.keyed is not None and status_of(sheet.findings) != "fail":
             files[f"{stem}_keyed.png"] = _png(sheet.keyed)
             item["keyed_png"] = f"{stem}_keyed.png"
+            if options.rects is not None:
+                files |= rects.cut(sheet.keyed, options.rects, stem)
+                item["parts_json"] = f"{stem}{rects.SUFFIX}"
         return files
     if placement is None:
         return files

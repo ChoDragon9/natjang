@@ -147,6 +147,9 @@
 | 74 | `--keyed-png-only` | 배경 지운 PNG 하나만 씀. 검사는 그대로, 크기를 안 바꾸니 `upscaled`·`downscaled` 없음. 이전 실행의 다른 파일은 그대로 | 요구 | 이름이 이미 있음, 빈 그림, 같이 못 쓰는 옵션 | 구현 · test_parts.py |
 | 75 | `--parts` | 격자·프레임·칸 경계·확대 검사를 끄고 한 번만 note(`parts_checks_off`). 배경 제거와 별 마크 경고는 그대로 | 요구(사용자 지정) | 분홍 파츠, 별 있는 파츠, 흰 배경, `--grid`와 함께 | 구현 · test_parts.py. 잘린 파츠도 알리지 않음 |
 | 76 | 별이 있을 수 없는 자리 | 흰색을 알파 a로 섞으면 모든 채널이 a·255 이상 [S25]. 그보다 16 넘게 어두운 화소가 별 자리의 10%를 넘고 걷어 낼 윤곽(62번)도 없으면 note(`mark_too_dark`)를 붙이고 지우지 않음. 손실 압축은 진짜 별의 가장자리를 어둡게 하므로 어둡다는 것만으로는 막지 않음. `gemini_mark` 경고와 문턱 0.35는 그대로. 비율은 `watermark.too_dark_share` | 식은 선례 [S25], 16과 10%는 잠정(60번과 같은 값)이라 경고를 없애지 않음 | 별 자리의 밝은 점(전에는 점수 0.77로 지워졌음), 진짜 별 | 구현 · test_parts.py. 합성 무손실 3,000장: 잘못된 경고 16건 모두 10% 초과, 제자리에서 찾은 별 2,977건은 모두 이하. 초록 위의 JPEG·WebP 진짜 별은 10%를 넘어서 윤곽 조건을 더함. 실제 16장은 0% |
+| 77 | 파츠 위치 목록 `--rects` | `{"parts":[{name,x,y,w,h}]}`와 `frames.<이름>.frame{x,y,w,h}`(TexturePacker·PixiJS·Aseprite)를 읽고, 상자 크기 그대로 자름. 상자가 그림 밖, 정수 아님, 이름 겹침(대소문자 무시), 파일 이름으로 못 씀, `rotated`는 오류이고 아무것도 안 씀. 이름의 `/`는 `_`로 바꿈 | 형식은 선례 [S63][S64], 오류는 요구 | 그림 밖 상자, `..` 이름, 겹치는 이름, 회전, 빈 목록 | 구현 · test_rects.py. Spine `.atlas`, 회전 조각은 지원 안 함 |
+| 78 | 목록이 그림을 자르거나 빠뜨림 | 64화소 이상 덩어리가 어느 상자에도 통째로 안 들어가면 WARN `part_cut`, 안 닿으면 WARN `art_outside_parts`. 64화소 미만인 상자는 WARN `empty_part`. 남의 그림이 섞인 상자, 상자 밖 작은 화소는 note | 64화소는 선례 [S9][S10], 16 미만 알파는 빈 것 [S2] | 그림을 가로지르는 상자, 빠뜨린 파츠, 빈 상자, 점 | 구현 · test_rects.py. 서로 붙어 그려진 두 파츠는 잘림으로 알림 |
+| 79 | 다시 붙이기 `assemble` | 파츠 PNG를 원래 자리에 놓음. 겹친 곳은 뒤 파츠의 보이는 화소가 위(note `parts_overlap`). 고치지 않은 파츠면 상자 안이 배경 지운 시트와 화소까지 같음. 파츠가 없거나 크기가 다르거나 목록 폴더 밖이면 오류 | 요구. 파츠마다 그림 하나와 위치 JSON은 선례 [S65] | 크기를 바꾼 파츠, 지운 파일, `../` 경로, 빈 파츠가 덮는 경우 | 구현 · test_rects.py |
 
 ## 만들기 전에 직접 잰 것 (합성 도형)
 
@@ -227,3 +230,6 @@
 - S60 natjang 실측: 실제 제미나이 출력 16장(저장소에 없음), 2026-12-26
 - S61 https://github.com/GargantuaX/gemini-watermark-remover/blob/main/src/core/multiPassRemoval.js
 - S62 https://www.alvyray.com/Papers/CG/blusig96.pdf (Smith, Blinn, "Blue Screen Matting", 1996. Vlahos 색차 매트)
+- S63 https://app.unpkg.com/pixi.js@8.17.1/files/lib/spritesheet/Spritesheet.d.ts (frame {x,y,w,h}, rotated)
+- S64 https://mintlify.com/aseprite/aseprite/features/sprite-sheets (JSON Hash·Array의 frame)
+- S65 http://en.esotericsoftware.com/spine-images (파츠마다 그림 파일, 위치 JSON)
