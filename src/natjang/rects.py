@@ -51,6 +51,11 @@ def file_name(name: str) -> str:
     return re.sub(r"[^\w.\- ]+", "_", stem).strip(" .")
 
 
+def same_file(name: str) -> str:
+    """Names that are one file on some disks: letter case and composed or decomposed letters."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
 def _writable(text: str) -> bool:
     """Whether it can go into a UTF-8 file and a path: no lone surrogate, no control character."""
     return not any(unicodedata.category(ch) in ("Cc", "Cs") for ch in text)
@@ -58,6 +63,9 @@ def _writable(text: str) -> bool:
 
 def listed_size(data: dict) -> tuple[int, int] | None:
     """The sheet size a TexturePacker or Aseprite list was made for, if it says."""
+    own = data.get("size")  # natjang's own .parts.json, used again as a list
+    if isinstance(own, list) and len(own) == 2 and all(type(v) is int for v in own):
+        return own[0], own[1]
     meta = data.get("meta")
     size = meta.get("size") if isinstance(meta, dict) else None
     if not isinstance(size, dict) or type(size.get("w")) is not int or type(size.get("h")) is not int:
@@ -107,9 +115,10 @@ def parse(data: dict) -> list[Part]:
         stem = file_name(name)
         if not stem or len(stem.encode("utf-8")) > limits.PART_NAME_BYTES.value:
             raise _bad(f"{shown}: 파일 이름으로 쓸 수 없습니다.")
-        if stem.casefold() in used:
-            raise _bad(f"{shown}: {used[stem.casefold()]}와 파일 이름이 겹칩니다.")
-        used[stem.casefold()] = shown
+        key = same_file(stem)
+        if key in used:
+            raise _bad(f"{shown}: {used[key]}와 파일 이름이 겹칩니다.")
+        used[key] = shown
         parts.append(Part(name, stem, x, y, w, h))
     if sum(p.w * p.h for p in parts) > limits.MAX_PIXELS.value:
         raise _bad(f"상자 넓이의 합이 {limits.MAX_PIXELS.value}화소를 넘습니다.")
@@ -136,7 +145,7 @@ def check(keyed: np.ndarray, parts: list[Part], ignore: np.ndarray | None = None
     whole = np.zeros(count + 1, bool)                           # pieces that some rectangle holds entirely
     union = np.zeros(mask.shape, bool)
     empty, tiny = [], []
-    own = np.zeros(len(parts), bool)  # boxes that hold some piece entirely
+    own = np.zeros(len(parts), bool)  # boxes that hold some piece entirely, of any size
     for i, p in enumerate(parts):
         union[p.area] = True
         inner = labels[p.area]
@@ -145,7 +154,7 @@ def check(keyed: np.ndarray, parts: list[Part], ignore: np.ndarray | None = None
             touched[label].append(i)
             if p.x <= xs.start and xs.stop <= p.x + p.w and p.y <= ys.start and ys.stop <= p.y + p.h:
                 whole[label] = True
-                own[i] |= bool(big[label])
+                own[i] = True  # a small part of its own counts too: a neighbour's corner does not cut it
         held = int(np.count_nonzero(inner))
         if not held:
             empty.append(p.file)
@@ -253,6 +262,14 @@ def listed_files(data: object, folder: Path) -> list[Path]:
     return paths
 
 
+def _changed(first: np.ndarray, second: np.ndarray) -> np.ndarray:
+    """Pixels that look different. An editor that stores premultiplied colour moves it by up to one
+    8-bit level (rounding twice), which is not an edit."""
+    a, b = first.astype(np.int32), second.astype(np.int32)
+    colour = np.abs(a[..., :3] * a[..., 3:] - b[..., :3] * b[..., 3:]).max(axis=2) > 255
+    return colour | (a[..., 3] != b[..., 3])
+
+
 def assemble(data: object, folder: Path) -> tuple[np.ndarray, list[dict], list[Path]]:
     """The parts back at their places on an empty sheet. Where rectangles overlap, the later part's
     visible pixels replace the earlier ones; its empty pixels leave them."""
@@ -277,7 +294,7 @@ def assemble(data: object, folder: Path) -> tuple[np.ndarray, list[dict], list[P
         overlap = overlap or bool(used[p.area].any())
         used[p.area] = True
         visible = pixels[..., 3] > 0
-        differs = visible & (canvas[p.area][..., 3] > 0) & (canvas[p.area] != pixels).any(axis=2)
+        differs = visible & (canvas[p.area][..., 3] > 0) & _changed(canvas[p.area], pixels)
         if differs.any():  # parts cut from one sheet agree where they overlap, so one of them was edited
             conflicts.append(p.file)
             differing += int(differs.sum())

@@ -318,3 +318,43 @@ def test_a_renamed_part_that_differs_only_in_case_is_not_deleted(tmp_path):
     (tmp_path / "head.png").write_bytes(b"x")
     _remove_stale([tmp_path / "head.png"], [str(tmp_path / "Head.png")], tmp_path, "s")
     assert (tmp_path / "head.png").is_file()
+
+
+@pytest.mark.parametrize("button", [[([75, 75, 81, 81], ARM)], [([x, 70, x + 5, 75], ARM) for x in (68, 76, 84)]])
+def test_a_small_part_beside_a_neighbours_corner_is_not_called_cut(cut, button):
+    image = Image.new("RGB", (256, 256), synth.MAGENTA)
+    draw = ImageDraw.Draw(image)
+    draw.polygon([(20, 20), (120, 20), (20, 120)], fill=HEAD)
+    for box, colour in button:
+        draw.rectangle(box, fill=colour)
+    result = cut([part("blade", 18, 18, 106, 106), part("button", 66, 66, 26, 20)], image)
+    assert result.payload["status"] == "pass" and "part_has_neighbour" in result.codes
+
+
+def test_a_resave_that_only_rounds_colour_is_not_an_edit(cut, tmp_path, capsys):
+    soft = np.zeros((256, 256, 4), np.uint8)
+    soft[40:120, 40:120] = (121, 83, 57, 90)
+    result = cut([part("a", 30, 30, 100, 100), part("b", 60, 60, 100, 100)], Image.fromarray(soft))
+    other = result.out / "sheet_parts" / "b.png"
+    pixels = read(other).astype(np.int32)
+    alpha = pixels[..., 3:]
+    stored = (pixels[..., :3] * alpha + 127) // 255  # premultiplied, then back
+    pixels[..., :3] = np.where(alpha > 0, (stored * 255 + alpha // 2) // np.maximum(alpha, 1), 0)
+    assert (pixels != read(other)).any()
+    Image.fromarray(pixels.astype(np.uint8)).save(other)
+    status, payload = assemble(result.out / "sheet.parts.json", tmp_path / "back.png", capsys)
+    assert status == 0 and "parts_conflict" not in codes(payload)
+
+
+def test_composed_and_decomposed_names_are_one_file(cut, tmp_path):
+    from natjang.cli import _remove_stale
+    composed, decomposed = "\uba38\ub9ac", "\u1106\u1165\u1105\u1175"
+    result = cut([part(composed, 10, 10, 100, 100), part(decomposed, 130, 120, 100, 100)])
+    assert "bad_rects" in result.codes
+    (tmp_path / f"{decomposed}.png").write_bytes(b"x")
+    _remove_stale([tmp_path / f"{decomposed}.png"], [str(tmp_path / f"{composed}.png")], tmp_path, "s")
+    assert (tmp_path / f"{decomposed}.png").is_file()
+
+
+def test_its_own_list_used_on_another_sheet_size_is_said(cut):
+    assert "list_size_differs" in cut(data={"size": [512, 512], "parts": PARTS}).codes

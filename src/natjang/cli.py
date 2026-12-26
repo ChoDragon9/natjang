@@ -231,9 +231,9 @@ def _previous_files(out_dir: Path, stem: str, protected: set[Path]) -> list[Path
 
 
 def _remove_stale(old: list[Path], written: list[str], out_dir: Path, stem: str) -> None:
-    kept = {name.casefold() for name in written}  # Head.png and head.png are one file on some disks
+    kept = {rects.same_file(name) for name in written}  # Head.png and head.png are one file on some disks
     for path in old:
-        if str(path).casefold() not in kept and path.is_file():
+        if rects.same_file(str(path)) not in kept and path.is_file():
             path.unlink()
     frames = out_dir / f"{stem}_frames"
     if frames.is_dir() and not frames.is_symlink() and not any(frames.iterdir()):
