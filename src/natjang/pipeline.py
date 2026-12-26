@@ -420,9 +420,12 @@ def _listed_mark(rgba: np.ndarray, background: chroma.Background, remove: bool, 
                 hidden = None
     faint = []
     if at is not None and given is None:
-        faint.append(finding(
-            "mark_at_empty", f"--mark-at {at[0]},{at[1]},{at[2]}: 그 자리에서는 걷어 낼 별을 찾지 못해 건드리지 않았습니다.",
-            level="note", value={"box": [at[0], at[1], at[2], at[2]]},
+        outside = at[0] + at[2] > wide or at[1] + at[2] > high
+        why = f"그 상자가 그림({wide}x{high}) 밖으로 나가 보지 않았습니다." if outside \
+            else "그 자리에서는 걷어 낼 별을 찾지 못해 건드리지 않았습니다."
+        faint.append(finding(  # the user asked for a removal that did not happen: that is not a pass
+            "mark_at_empty", f"--mark-at {at[0]},{at[1]},{at[2]}: {why}",
+            value={"box": [at[0], at[1], at[2], at[2]]},
             next_action="별의 왼쪽 위 좌표와 한 변 길이를 그 그림 파일의 화소로 다시 재세요. "
                         "별 자리를 잰 크기의 원본이면 --trust-mark-spot 을 쓰세요."))
     if hidden is not None:

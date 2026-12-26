@@ -52,3 +52,9 @@ def test_parts_still_refuse_anchor_x(run):
     with pytest.raises(SystemExit) as stopped:
         run(sheet(), "--parts", "--anchor-x", "head")
     assert stopped.value.code == 2
+
+
+@pytest.mark.parametrize("where", ["100,100,48", "990,990,48", "4000,10,48"])
+def test_mark_at_that_removes_nothing_is_not_a_pass(run, where):
+    result = run(sheet(), "--grid", "4x4", "--mark-at", where)
+    assert "mark_at_empty" in result.codes and result.code == 3

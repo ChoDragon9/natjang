@@ -105,7 +105,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 - `value.known_from`이 `resized_spot`이면 큰 출력을 줄인 그림의 별입니다. 제미나이 출력을 줄인 것이라고 사용자가 말했을 때만
   `--trust-mark-spot`으로 지웁니다. 지운 자리는 확대해 확인하고, `mark_left_over`가 있으면 별이 남은 것입니다.
 - 줄이거나 잘라 낸 그림에서 별이 눈에 보이면 `--mark-at X,Y,크기`를 씁니다. 옅은 빛·반짝이 그림에는 쓰지 마세요.
-  `mark_at_empty`면 그 자리에서 걷어 낼 별을 찾지 못했다는 뜻입니다.
+  `mark_at_empty`(경고)면 그 자리에서 걷어 낼 별을 찾지 못했거나 상자가 그림 밖이라는 뜻입니다. 별은 남아 있을 수 있습니다.
 - `gemini_mark_removed`가 참고(note)면 지운 흔적이 이상하지 않다는 뜻입니다(`--trust-mark-spot`이나 파일 기록일 때만). 경고면 그 자리를 확대해 보세요.
 - `mark_spot_empty`의 `value.reason`이 `too_dark`면 별이 없다고 보면 됩니다.
 - 아이콘·타일 한 장은 `--single`을 주세요. 시트에는 쓰지 마세요(격자가 틀려도 경고하지 않습니다). `--single --key transparent`는
@@ -134,7 +134,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 `--json`이면 stdout에는 JSON만 나옵니다(옵션 오류 포함). `status`, `items[]`, `warnings[]`를 읽으세요.
 
 `level: "note"`는 판정에 넣지 않은 참고입니다(`grid_guessed`, `directions_unnamed`, `stride_unjudged`, `edge_key_colour`, `downscaled`, `fade_unjudged`, `mark_on_small_image`, `holes_removed`, `holes_kept`, `soft_alpha_only`, `duplicate_unjudged`,
-`specks_removed`, `edge_eroded`, `parts_checks_off`, `tiny_part`, `part_has_neighbour`, `specks_outside_parts`, `faint_outside_parts`, `list_size_differs`, `parts_overlap`, `part_fully_opaque`, `mark_too_dark`, `mark_possible`, `mark_at_empty`, `mark_at_removed`, `mark_spot_unknown`, `mark_spot_empty`, `key_leftover_soft`, `backdrop_in_protect_box`, `key_leftover`, `background_unmixed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
+`specks_removed`, `edge_eroded`, `parts_checks_off`, `tiny_part`, `part_has_neighbour`, `specks_outside_parts`, `faint_outside_parts`, `list_size_differs`, `parts_overlap`, `part_fully_opaque`, `mark_too_dark`, `mark_possible`, `mark_at_removed`, `mark_spot_unknown`, `mark_spot_empty`, `key_leftover_soft`, `backdrop_in_protect_box`, `key_leftover`, `background_unmixed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
 `soft_alpha_only`는 그 열에 알파 128 이상 화소가 없다는 뜻이고(사라지는 이펙트면 정상), `duplicate_unjudged`는 두 반투명
 프레임이 같은 그림인지 판정하지 못했다는 뜻입니다(통과가 아닙니다).
 JSON에는 `outputs[]`(쓴 파일)와 `items[].metrics`(`pack`은 최상위 `metrics`)도 있습니다.
