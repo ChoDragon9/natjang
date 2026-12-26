@@ -74,7 +74,8 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
   이때 pass는 그 둘만 뜻하니 그렇게 알리세요. 애니메이션 프레임 시트의 경고를 없애려고 쓰지 마세요.
 - 파츠 위치 목록이 있으면 `--rects 목록.json`을 주세요. 목록이 없으면 지어내지 말고 사용자에게 달라고 하세요. `part_cut`,
   `art_outside_parts`, `empty_part`는 목록이 시트와 맞지 않는다는 뜻이니 `value`의 이름과 상자를 보여 주세요.
-  고친 파츠는 크기를 바꾸지 말고 저장한 뒤 `natjang assemble`로 다시 붙입니다.
+  고친 파츠는 크기를 바꾸지 말고 저장한 뒤 `natjang assemble`로 다시 붙입니다. `parts_conflict`가 나오면 겹친 곳에서 한쪽
+  수정이 덮인 것이니 사용자에게 알리세요.
 - `--parts` 없이 `several_figures`가 나오면 `items[].several_figures[].boxes`(원본 화소)로 어떤 덩어리인지 보고 격자부터 확인하고, 파츠 시트라면 결과를 쓰지 말고 `--parts`로 다시 돌리세요.
   떨어진 무기·이펙트가 있는 정상 프레임도 이 경고를 받으니 `strip.png`로 가르세요. 경고가 없다고 파츠 시트가 아닌 것은 아닙니다.
 - `key_cut_with_clear_pixels`는 투명한 곳이 있는 입력에서 키색을 지웠다는 뜻입니다. `strip.png`에서 빠진 곳을 확인하세요.
@@ -111,7 +112,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 `--json`이면 stdout에는 JSON만 나옵니다(옵션 오류 포함). `status`, `items[]`, `warnings[]`를 읽으세요.
 
 `level: "note"`는 판정에 넣지 않은 참고입니다(`grid_guessed`, `directions_unnamed`, `stride_unjudged`, `edge_key_colour`, `downscaled`, `fade_unjudged`, `mark_on_small_image`, `holes_removed`, `holes_kept`, `soft_alpha_only`, `duplicate_unjudged`,
-`specks_removed`, `edge_eroded`, `parts_checks_off`, `mark_too_dark`, `backdrop_in_protect_box`, `key_leftover`, `background_unmixed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
+`specks_removed`, `edge_eroded`, `parts_checks_off`, `tiny_part`, `part_has_neighbour`, `specks_outside_parts`, `faint_outside_parts`, `list_size_differs`, `parts_overlap`, `part_fully_opaque`, `mark_too_dark`, `backdrop_in_protect_box`, `key_leftover`, `background_unmixed`, `fps_default`, `input_converted`, `zoom_partial`, `preview_shrunk`, `stale_preview`, `ignored_images`).
 `soft_alpha_only`는 그 열에 알파 128 이상 화소가 없다는 뜻이고(사라지는 이펙트면 정상), `duplicate_unjudged`는 두 반투명
 프레임이 같은 그림인지 판정하지 못했다는 뜻입니다(통과가 아닙니다).
 JSON에는 `outputs[]`(쓴 파일)와 `items[].metrics`(`pack`은 최상위 `metrics`)도 있습니다.

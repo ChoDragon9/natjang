@@ -1,4 +1,4 @@
-"""Criteria R1-R9 (docs/criteria.md 77-80): cut a parts sheet by a list and put it back.
+"""Criteria R1-R9 (docs/criteria.md 77-79): cut a parts sheet by a list and put it back.
 
 Synthetic pictures only; every check has an input that is wrong on purpose."""
 
@@ -50,7 +50,7 @@ def codes(payload):
 
 def test_parts_are_cut_at_the_size_of_their_boxes_and_put_back_exactly(cut, tmp_path, capsys):
     result = cut()
-    assert result.payload["status"] == "pass" and result.item["parts"] == {"count": 2, "art_px_outside": 0}
+    assert result.payload["status"] == "pass" and result.item["parts"] == {"count": 2, "art_px_outside": 0, "faint_px_outside": 0}
     listing = json.loads((result.out / "sheet.parts.json").read_text(encoding="utf-8"))
     assert [(p["name"], p["file"]) for p in listing["parts"]] == [
         ("head", "sheet_parts/head.png"), ("body/arm.png", "sheet_parts/body_arm.png")]
@@ -198,3 +198,123 @@ def test_inspect_checks_the_list_without_writing(run, tmp_path):
     listing.write_text(json.dumps({"parts": PARTS[:1]}))
     result = run(sheet(), "--rects", str(listing), command="inspect")
     assert "art_outside_parts" in result.codes and not result.out.exists()
+
+
+# ---------------------------------------------------------------- after review
+
+def test_a_rotated_texturepacker_frame_is_refused(cut):
+    result = cut(data={"frames": {"a": {"frame": {"x": 10, "y": 10, "w": 100, "h": 100}, "rotated": True}}})
+    assert result.payload["status"] == "error" and "bad_rects" in result.codes
+
+
+def test_soft_edges_and_faint_pixels_survive_the_round_trip(cut, tmp_path, capsys):
+    soft = np.zeros((256, 256, 4), np.uint8)
+    for alpha, grow in ((5, 30), (60, 20), (200, 10), (255, 0)):
+        soft[60 - grow:120 + grow, 60 - grow:120 + grow] = (120, 80, 50, alpha)
+    result = cut([part("glow", 20, 20, 140, 140)], Image.fromarray(soft))
+    assemble(result.out / "sheet.parts.json", tmp_path / "back.png", capsys)
+    assert (read(tmp_path / "back.png") == soft).all()
+    narrow = cut([part("glow", 40, 40, 100, 100)], Image.fromarray(soft))  # holds everything but the faint rim
+    assert narrow.item["parts"]["art_px_outside"] == 0 and narrow.item["parts"]["faint_px_outside"] > 0
+    assert "faint_outside_parts" in narrow.codes
+
+
+def test_a_small_part_is_a_note_and_only_an_empty_box_warns(cut):
+    image = sheet([([180, 30, 186, 36], HEAD)])  # 49 px, an eye
+    result = cut(PARTS + [part("eye", 176, 26, 16, 16)], image)
+    assert result.payload["status"] == "pass" and "tiny_part" in result.codes and "empty_part" not in result.codes
+    eight = sheet([([180, 30, 187, 37], HEAD)])  # exactly 64 px
+    assert "tiny_part" not in cut(PARTS + [part("eye", 176, 26, 16, 16)], eight).codes
+
+
+def test_a_cut_part_is_not_excused_by_a_box_around_everything(cut):
+    result = cut([{**PARTS[0], "w": 50}, PARTS[1], part("all", 0, 0, 256, 256)])
+    assert result.payload["status"] == "warn" and "part_cut" in result.codes
+    found = next(w for w in result.payload["warnings"] if w["code"] == "part_cut")
+    assert found["value"]["parts"] == ["head"]
+
+
+def test_an_edit_under_another_box_is_not_lost_silently(cut, tmp_path, capsys):
+    boxes = [PARTS[0], part("near", 60, 60, 170, 170)]
+    result = cut(boxes)
+    _, clean = assemble(result.out / "sheet.parts.json", tmp_path / "same.png", capsys)
+    assert clean["status"] == "pass" and "parts_conflict" not in codes(clean)
+    head = result.out / "sheet_parts" / "head.png"
+    pixels = read(head)
+    pixels[55:75, 55:75] = (0, 200, 0, 255)
+    Image.fromarray(pixels).save(head)
+    status, payload = assemble(result.out / "sheet.parts.json", tmp_path / "back.png", capsys)
+    assert status == 3 and "parts_conflict" in codes(payload)
+
+
+@pytest.mark.parametrize("name", ["\ud800x", "a\x00b", "a\nb"])
+def test_names_that_cannot_be_written_are_refused_cleanly(cut, name):
+    result = cut([part(name, 10, 10, 100, 100)])
+    assert result.codes & {"bad_rects", "bad_json"} and "internal" not in result.codes and not result.out.exists()
+
+
+def test_a_list_for_another_sheet_size_is_said(cut):
+    data = {"frames": {"head": {"frame": {"x": 10, "y": 10, "w": 100, "h": 100}},
+                       "arm": {"frame": {"x": 130, "y": 120, "w": 110, "h": 110}}}, "meta": {"size": {"w": 512, "h": 512}}}
+    assert "list_size_differs" in cut(data=data).codes
+
+
+def test_a_symlinked_part_cannot_lead_outside(cut, tmp_path, capsys):
+    result = cut()
+    head = result.out / "sheet_parts" / "head.png"
+    outside = tmp_path / "secret.png"
+    head.rename(outside)
+    head.symlink_to(outside)
+    _, payload = assemble(result.out / "sheet.parts.json", tmp_path / "back.png", capsys)
+    assert "bad_parts_json" in codes(payload)
+
+
+def _process(tmp_path, capsys, parts, *args):
+    (tmp_path / "list.json").write_text(json.dumps({"parts": parts}))
+    capsys.readouterr()
+    main(["process", str(tmp_path / "in" / "s.png"), "--out-dir", str(tmp_path / "out"), *args, "--json"])
+    return json.loads(capsys.readouterr().out)
+
+
+@pytest.fixture
+def single(tmp_path):
+    (tmp_path / "in").mkdir()
+    sheet().save(tmp_path / "in" / "s.png")
+    return str(tmp_path / "list.json")
+
+
+@pytest.mark.parametrize("change", [{"generator": "someone"}, {}])
+def test_force_deletes_only_parts_an_earlier_run_of_its_own_listed(tmp_path, capsys, single, change):
+    _process(tmp_path, capsys, PARTS, "--rects", single)
+    out = tmp_path / "out"
+    listing = out / "s.parts.json"
+    data = json.loads(listing.read_text(encoding="utf-8"))
+    (out / "keep.png").write_bytes(b"k")
+    data["parts"].append({**data["parts"][0], "name": "keep", "file": "keep.png"})  # not in s_parts/
+    listing.write_text(json.dumps({**data, **change}))
+    _process(tmp_path, capsys, PARTS[:1], "--rects", single, "--force")
+    assert (out / "keep.png").is_file()
+    assert (out / "s_parts" / "body_arm.png").is_file() == bool(change)  # another tool's list: nothing is removed
+
+
+def test_old_parts_are_called_stale_when_not_rewritten(tmp_path, capsys, single):
+    _process(tmp_path, capsys, PARTS, "--rects", single)
+    again = _process(tmp_path, capsys, PARTS, "--parts", "--force")
+    found = next(w for w in again["warnings"] if w["code"] == "stale_output")
+    assert "s.parts.json" in found["message"]
+
+
+def test_the_list_itself_is_never_overwritten(tmp_path, capsys, single):
+    listing = tmp_path / "out" / "s.parts.json"
+    listing.parent.mkdir()
+    listing.write_text(json.dumps({"parts": PARTS}))
+    payload = _process(tmp_path, capsys, PARTS, "--rects", str(listing), "--force")
+    assert "would_overwrite_input" in {w["code"] for w in payload["warnings"]}
+    assert json.loads(listing.read_text())["parts"] == PARTS
+
+
+def test_a_renamed_part_that_differs_only_in_case_is_not_deleted(tmp_path):
+    from natjang.cli import _remove_stale
+    (tmp_path / "head.png").write_bytes(b"x")
+    _remove_stale([tmp_path / "head.png"], [str(tmp_path / "Head.png")], tmp_path, "s")
+    assert (tmp_path / "head.png").is_file()

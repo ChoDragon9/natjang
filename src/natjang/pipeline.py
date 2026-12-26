@@ -53,6 +53,7 @@ class Options:
     parts: bool = False          # separate parts, not animation frames: keying and mark checks only
     erode_edge: int | None = None
     rects: list | None = None     # rects.Part list: cut the parts sheet by it
+    rects_size: tuple[int, int] | None = None  # the sheet size that list says it was made for
 
 
 @dataclass
@@ -378,6 +379,10 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         if options.rects is not None:
             item["parts"], found = rects.check(keyed, options.rects, mark_mask)
             findings += found
+            if options.rects_size not in (None, (width, height)):
+                made_for = "x".join(map(str, options.rects_size))
+                findings.append(finding("list_size_differs", f"목록은 {made_for} 시트용이라고 적혀 있습니다. 이 그림은 {width}x{height}입니다.",
+                                        level="note", next_action="목록이 이 시트의 것인지 확인하세요."))
         return Sheet(item, findings, keyed=keyed)
 
     drawn = segment.art_mask(whole)

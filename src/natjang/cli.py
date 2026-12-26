@@ -119,7 +119,7 @@ def build_parser() -> Parser:
                         help="행 중앙값 대비 선명도가 N보다 낮은 프레임을 경고 (기본값 없음)")
     shared.add_argument("--fps", type=_ranged(float, 1, 50), default=float(limits.DEFAULT_FPS.value))
     shared.add_argument("--parts", action="store_true",
-                        help="따로 떨어진 파츠 그림: 격자·프레임 검사를 끄고 배경 제거와 별 마크만 봄. process는 배경 지운 PNG만 저장")
+                        help="따로 떨어진 파츠 그림: 격자·프레임 검사를 끄고 배경 제거와 별 마크만 봄. process는 배경 지운 PNG만 저장 (--rects 면 파츠도)")
     shared.add_argument("--rects", metavar="FILE",
                         help="파츠 이름과 위치 목록(JSON)대로 파츠 시트 한 장을 자름 (--parts 를 켬)")
     shared.add_argument("--erode-edge", type=_ranged(int, 1, 8), metavar="N",
@@ -231,8 +231,9 @@ def _previous_files(out_dir: Path, stem: str, protected: set[Path]) -> list[Path
 
 
 def _remove_stale(old: list[Path], written: list[str], out_dir: Path, stem: str) -> None:
+    kept = {name.casefold() for name in written}  # Head.png and head.png are one file on some disks
     for path in old:
-        if str(path) not in written and path.is_file():
+        if str(path).casefold() not in kept and path.is_file():
             path.unlink()
     frames = out_dir / f"{stem}_frames"
     if frames.is_dir() and not frames.is_symlink() and not any(frames.iterdir()):
@@ -320,15 +321,17 @@ def run(args) -> dict:
         if Path(args.input).is_dir() or len(sources) != 1 or sources[0].origin != Path(args.input).resolve():
             raise NatjangError("rects_need_one_image", "--rects 는 그림 파일 한 장에만 씁니다.", "시트마다 목록을 따로 주세요.")
         path = Path(args.rects)
-        options.rects = rects.parse(atlas.read_json(path))
+        data = atlas.read_json(path)
+        options.rects, options.rects_size = rects.parse(data), rects.listed_size(data)
         protected.add(path.resolve())
     if args.mask_override:
         path = Path(args.mask_override)
         options.overrides = override.load(path, [s.name for s in sources])
         protected.add(path.resolve())
     if options.parts:
+        judged = "배경 제거, 별 마크, 위치 목록" if options.rects is not None else "배경 제거와 별 마크"
         warnings.append(report.finding(
-            "parts_checks_off", "--parts: 격자·빈 칸·프레임·정렬·칸 경계·확대 검사를 하지 않았습니다. pass는 배경 제거와 별 마크만 뜻합니다.",
+            "parts_checks_off", f"--parts: 격자·빈 칸·프레임·정렬·칸 경계·확대 검사를 하지 않았습니다. pass는 {judged}만 뜻합니다.",
             level="note"))
     keyed_only = options.parts or options.keyed_only  # other files of an earlier run are left alone
     wrote_sheet = False
@@ -346,10 +349,12 @@ def run(args) -> dict:
                 if keyed_only:
                     if options.rects is not None and args.force and command == "process":
                         old = _previous_parts(out_dir, stem, protected)
-                    if f"{stem}_keyed.png" not in files and (out_dir / f"{stem}_keyed.png").exists():
+                    left = [n for n in (f"{stem}_keyed.png", f"{stem}{rects.SUFFIX}")
+                            if n not in files and (out_dir / n).exists()]
+                    if left and command == "process":
                         sheet.findings.append(report.finding(
-                            "stale_output", f"이번에는 {stem}_keyed.png를 만들지 못했고, 이전 실행의 파일이 출력 폴더에 남아 있습니다.",
-                            next_action="그 파일을 쓰지 마세요. 직접 지우거나 다시 만드세요."))
+                            "stale_output", f"이번에 다시 쓰지 않은 이전 실행의 파일이 출력 폴더에 남아 있습니다: {', '.join(left)}",
+                            next_action="그 파일(.parts.json이면 파츠 폴더도)을 쓰지 마세요. 직접 지우거나 다시 만드세요."))
                 elif command == "process" and args.force:
                     old = _previous_files(out_dir, stem, protected)
                     wrote_sheet = wrote_sheet or (out_dir / "manifest.json").exists()

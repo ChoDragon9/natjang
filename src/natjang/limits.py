@@ -45,6 +45,9 @@ DESPILL_STRONG_MIX = Limit(0.5, "precedent", "Natron Despill: Spillmap Mix defau
 DESPILL_MARGIN = Limit(12, "precedent", "agent-sprite-forge forge_matte.despill margin")
 POCKET_MIN_AREA = Limit(16, "precedent", "agent-sprite-forge remove_enclosed_pockets min_area")
 
+PARTS_MAX = Limit(4096, "provisional", "no source; resource cap for --rects, the same number as --frames")
+PART_NAME_BYTES = Limit(200, "requirement", "file names are at most 255 bytes on common file systems; room for .png")
+
 HOLES_LISTED = Limit(20, "provisional", "no source; only caps how many removed holes the JSON lists")
 
 SEED_WINDOW = Limit(5, "provisional", "no source; neighbourhood an extra seed's tint is read from; decides no verdict")
