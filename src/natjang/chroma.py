@@ -382,7 +382,8 @@ def see_through(source: np.ndarray, keyed: np.ndarray, background: Background, k
 def left_over(rgba: np.ndarray, kind: str, ignore: np.ndarray, most: int | None,
               above: float | None = None, upto: float | None = None) -> tuple[int, int, list[dict]]:
     """(pixels, regions, box and size of the largest) of what is opaque and still key-coloured: strongly
-    by default, or with a dominance above ``above`` and at most ``upto``."""
+    by default, or with a dominance above ``above`` and at most ``upto``. Each region comes with one of
+    its own pixels ("seed"), ready for an override's extra_seeds if it turns out to be backdrop."""
     lean = dominance(rgba[..., :3], kind)
     found = (rgba[..., 3] >= limits.SOLID_ALPHA.value) & ~ignore & (
         lean > (limits.LEFTOVER_DOMINANCE.value if above is None else above))
@@ -396,6 +397,8 @@ def left_over(rgba: np.ndarray, kind: str, ignore: np.ndarray, most: int | None,
     spots = []
     for index in np.argsort(-sizes, kind="stable")[:most]:  # only the listed ones are spelled out
         ys, xs = boxes[index]
+        inside = np.argwhere(labels[ys, xs] == index + 1)  # (y, x) of this region only
+        at_y, at_x = inside[np.argmin(((inside - inside.mean(axis=0)) ** 2).sum(axis=1))]
         spots.append({"box": [int(xs.start), int(ys.start), int(xs.stop - xs.start), int(ys.stop - ys.start)],
-                      "pixels": int(sizes[index])})
+                      "pixels": int(sizes[index]), "seed": [int(xs.start + at_x), int(ys.start + at_y)]})
     return int(sizes.sum()), int(count), spots

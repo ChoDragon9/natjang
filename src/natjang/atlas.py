@@ -81,6 +81,8 @@ def add_parsers(commands, parser_class) -> None:
     build.add_argument("--method", type=_ranged(int, 0, 6), default=6, help="WebP 압축 노력 0~6")
     build.add_argument("--max-size", type=_ranged(int, 64, int(limits.WEBP_MAX_SIDE.value)),
                        default=int(limits.TEXTURE_WARN_SIDE.value), help="페이지 한 변의 최대 px")
+    build.add_argument("--group-page", action="store_true",
+                       help="한 동작의 프레임을 모두 같은 페이지에 둠 (한 페이지보다 큰 동작만 나누고 경고)")
     build.add_argument("--lossless", action="store_true", help="무손실 WebP (투명 화소 RGB=0 보장)")
     build.add_argument("--max-bytes", type=_ranged(int, 1, 1 << 40), help="아틀라스 하나가 이보다 크면 경고 (기본값 없음)")
     build.add_argument("--rename-map", metavar="FILE", help='스프라이트 이름을 바꿀 JSON: {"지금 이름": "새 이름"}')
@@ -108,8 +110,8 @@ def run(args) -> dict:
         from . import atlas_preview
         return atlas_preview.run(args)
     if args.check:
-        if args.inputs or args.out or args.manifest or args.rename_map:
-            args.usage_error("--check 는 입력, --out, --manifest, --rename-map 과 같이 쓰지 않습니다")
+        if args.inputs or args.out or args.manifest or args.rename_map or args.group_page:
+            args.usage_error("--check 는 입력, --out, --manifest, --rename-map, --group-page 와 같이 쓰지 않습니다")
         return check(Path(args.check), gutter=args.gutter, max_bytes=args.max_bytes)
     if not args.inputs or not args.out:
         args.usage_error("입력과 --out 이 필요합니다 (검사만 하려면 --check)")
@@ -383,43 +385,88 @@ def _empty_sprite(name: str) -> dict:
 
 # ---------------------------------------------------------------- packing
 
+def _new_page(width: int, gutter: int) -> dict:
+    return {"width": width, "size": (0, gutter), "shelves": [], "at": {}}
+
+
+def _place(page: dict, w: int, h: int, height: int, gutter: int) -> tuple[int, int] | None:
+    """Room for one box on this page, or None. ``page["width"]`` is the most it may grow to."""
+    most = limits.MAX_PIXELS.value  # so that natjang can read its own page back
+    used_w, used_h = page["size"]
+    for shelf in page["shelves"]:
+        x = shelf["x"]
+        right = max(used_w, x + w + gutter)
+        if h <= shelf["h"] and x + w + gutter <= page["width"] and right * used_h <= most:
+            shelf["x"] = x + w + gutter
+            page["size"] = (right, used_h)
+            return x, shelf["y"]
+    y = used_h
+    right, bottom = max(used_w, w + 2 * gutter), y + h + gutter
+    if bottom <= height and (right * bottom <= most or not page["at"]):
+        page["shelves"].append({"y": y, "h": h, "x": w + 2 * gutter})
+        page["size"] = (right, bottom)
+        return gutter, y
+    return None
+
+
+def _place_all(page: dict, boxes, height: int, gutter: int) -> dict | None:
+    """A copy of the page with every box on it, or None if one does not fit."""
+    page = {**page, "shelves": [dict(s) for s in page["shelves"]], "at": dict(page["at"])}
+    for name, w, h in boxes:
+        spot = _place(page, w, h, height, gutter)
+        if spot is None:
+            return None
+        page["at"][name] = spot
+    return page
+
+
 def shelf_pack(boxes, width: int, height: int, gutter: int) -> list[dict]:
     """First-fit shelves. ``boxes`` are (name, w, h), tallest first. Pages: {"size", "at": {name: (x, y)}}."""
     pages: list[dict] = []
-    most = limits.MAX_PIXELS.value  # so that natjang can read its own page back
-
-    def place(page, w, h):
-        used_w, used_h = page["size"]
-        for shelf in page["shelves"]:
-            x = shelf["x"]
-            right = max(used_w, x + w + gutter)
-            if h <= shelf["h"] and x + w + gutter <= width and right * used_h <= most:
-                shelf["x"] = x + w + gutter
-                page["size"] = (right, used_h)
-                return x, shelf["y"]
-        y = used_h
-        right, bottom = max(used_w, w + 2 * gutter), y + h + gutter
-        if bottom <= height and (right * bottom <= most or not page["at"]):
-            page["shelves"].append({"y": y, "h": h, "x": w + 2 * gutter})
-            page["size"] = (right, bottom)
-            return gutter, y
-        return None
-
     for name, w, h in boxes:
         for page in pages:
-            spot = place(page, w, h)
+            spot = _place(page, w, h, height, gutter)
             if spot:
                 break
         else:
-            page = {"size": (0, gutter), "shelves": [], "at": {}}
+            page = _new_page(width, gutter)
             pages.append(page)
-            spot = place(page, w, h)
+            spot = _place(page, w, h, height, gutter)
         page["at"][name] = spot
     return pages
 
 
-def arrange(boxes, max_size: int, gutter: int) -> list[dict]:
-    """Try several page widths; keep the fewest pages, then small sides, then the least area."""
+def _pack_units(units, width: int, height: int, gutter: int) -> list[dict]:
+    """First-fit like ``shelf_pack``, but a unit (boxes, width it fits at) goes on one page whole."""
+    pages: list[dict] = []
+    for boxes, own_width in units:
+        for i, page in enumerate(pages):
+            grown = _place_all(page, boxes, height, gutter)
+            if grown:
+                pages[i] = grown
+                break
+        else:
+            pages.append(_place_all(_new_page(width, gutter), boxes, height, gutter)
+                         or _place_all(_new_page(own_width, gutter), boxes, height, gutter))
+    return pages
+
+
+def _units(boxes, group_of: dict[str, str], max_size: int, gutter: int) -> list[tuple[list, int]]:
+    """One unit per group and per loose box, tallest first. A group too big for a page gives one unit per page."""
+    groups: dict[tuple, list] = {}
+    for box in boxes:
+        group = group_of.get(box[0])
+        groups.setdefault(("loose", box[0]) if group is None else ("group", group), []).append(box)
+    units = []
+    for members in groups.values():
+        for page in arrange(members, max_size, gutter):
+            units.append(([b for b in members if b[0] in page["at"]], page["width"]))
+    return sorted(units, key=lambda u: (-u[0][0][2], u[0][0][0]))
+
+
+def arrange(boxes, max_size: int, gutter: int, group_of: dict[str, str] | None = None) -> list[dict]:
+    """Try several page widths; keep the fewest pages, then small sides, then the least area.
+    ``group_of`` (box name -> group) keeps each group on one page where it fits."""
     boxes = sorted(boxes, key=lambda b: (-b[2], b[0]))
     narrowest = max(w for _, w, _ in boxes) + 2 * gutter
     widths = sorted({round(v) for v in np.linspace(narrowest, max_size, WIDTH_TRIES)})
@@ -429,7 +476,22 @@ def arrange(boxes, max_size: int, gutter: int) -> list[dict]:
         longest = max(max(s) for s in sizes)
         return (len(pages), longest > limits.TEXTURE_SAFE_SIDE.value, sum(w * h for w, h in sizes), longest)
 
+    if group_of:
+        units = _units(boxes, group_of, max_size, gutter)
+        return min((_pack_units(units, width, max_size, gutter) for width in widths), key=cost)
     return min((shelf_pack(boxes, width, max_size, gutter) for width in widths), key=cost)
+
+
+def _split_groups(pages: list[dict], group_of: dict[str, str], max_size: int) -> list[dict]:
+    on: dict[str, set[int]] = {}
+    for i, page in enumerate(pages):
+        for name in page["at"]:
+            if name in group_of:
+                on.setdefault(group_of[name], set()).add(i)
+    return [finding("group_split", f"{group}: 한 변 {max_size}px 페이지 하나에 다 들어가지 않아 {len(on[group])}장에 나눠 담았습니다.",
+                    value=len(on[group]), limit=Limit(1, "requirement", "--group-page"),
+                    next_action="--max-size 를 올리거나 프레임을 줄이세요. 그대로 쓰려면 이 동작은 페이지를 모두 불러온 뒤 재생하세요.")
+            for group in sorted(on) if len(on[group]) > 1]
 
 
 def rect_problems(rects: list[tuple[int, int, int, int]], size, gutter: int) -> tuple[list[tuple], list[tuple]]:
@@ -607,7 +669,10 @@ def build(args) -> dict:
                              next_action="--max-size 를 올리거나 그림을 줄이세요. 아무 파일도 쓰지 않았습니다.") for s in big]
         return payload_of("pack", [], findings, [])
 
-    pages = arrange([(s.name, s.pixels.shape[1], s.pixels.shape[0]) for s in batch.sprites], args.max_size, gutter)
+    group_of = {s.name: s.group for s in batch.sprites if s.group} if args.group_page else {}
+    pages = arrange([(s.name, s.pixels.shape[1], s.pixels.shape[0]) for s in batch.sprites], args.max_size, gutter,
+                    group_of)
+    findings += _split_groups(pages, group_of, args.max_size)
     files = [out] if len(pages) == 1 else [out.with_name(f"{out.stem}_{i:02d}{out.suffix}")
                                            for i in range(1, len(pages) + 1)]
     data = {"generator": manifest.GENERATOR, "kind": "atlas", "schema": 1, "alpha": "straight", "gutter": gutter,

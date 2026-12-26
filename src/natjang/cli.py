@@ -128,6 +128,8 @@ def build_parser() -> Parser:
     shared.add_argument("--fade-warn", type=_ranged(float, 0.01, 1), metavar="N",
                         help="행 중앙값 대비 선명도가 N보다 낮은 프레임을 경고 (기본값 없음)")
     shared.add_argument("--fps", type=_ranged(float, 1, 50), default=float(limits.DEFAULT_FPS.value))
+    shared.add_argument("--single", action="store_true",
+                        help="아이콘·타일 한 장: --grid 1x1 로 두고, 조각이 여러 개여도 덩어리·격자 차이는 참고로만 알림")
     shared.add_argument("--parts", action="store_true",
                         help="따로 떨어진 파츠 그림: 격자·프레임 검사를 끄고 배경 제거와 별 마크만 봄. process는 배경 지운 PNG만 저장 (--rects 면 파츠도)")
     shared.add_argument("--rects", metavar="FILE",
@@ -181,7 +183,7 @@ def build_parser() -> Parser:
 
 def _options(args) -> pipeline.Options:
     return pipeline.Options(
-        grid=args.grid, frames=args.frames, motion=args.motion, cadence=args.cadence, key=args.key,
+        grid=(1, 1) if args.single else args.grid, single=args.single, frames=args.frames, motion=args.motion, cadence=args.cadence, key=args.key,
         preset=args.preset, cell=args.cell, padding=args.padding, anchor_x=args.anchor_x,
         match_height=args.match_height, directions=args.directions, fps=args.fps, fade_warn=args.fade_warn,
         remove_mark=bool(getattr(args, "remove_mark", False)) or getattr(args, "trust_mark_spot", False)
@@ -204,6 +206,9 @@ _UNUSED = {"parts": {"motion": "walk", "cadence": "contact", "preset": "char", "
 
 def _conflict(args) -> str | None:
     """Options that --parts or --keyed-png-only would silently ignore."""
+    if getattr(args, "single", False) and (args.grid not in (None, (1, 1)) or args.parts
+                                          or getattr(args, "rects", None) is not None):
+        return "--single 은 그림 한 장용이라 --parts, --rects, 1x1이 아닌 --grid 와 함께 쓸 수 없습니다"
     if getattr(args, "trust_mark_spot", False) and args.remove_mark is None:
         return "--trust-mark-spot 는 별을 지우는 옵션이라 --remove-watermark off 와 함께 쓸 수 없습니다"
     if getattr(args, "mark_at", None) is not None and args.remove_mark is None:

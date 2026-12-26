@@ -168,6 +168,23 @@ def left_over(rgba: np.ndarray, mark: Mark) -> float:
     return float(_ncc(patch, alpha_map(mark.profile, mark.size))[0, 0])
 
 
+def removal_checked(rgba: np.ndarray, restored: np.ndarray, mark: Mark, passes: int = 1) -> bool:
+    """Whether a removal shows no sign of having gone wrong: nothing dug out, no further star that
+    could be there, and no box a pixel off (or two smaller) leaving less behind.
+    Signs only: a resized or re-compressed file can pass, so ask only for a file said to be untouched."""
+    left = left_over(restored, mark)
+    if left < -limits.MARK_LEFT.value:
+        return False
+    if carries(restored, mark) and (left > limits.MARK_LEFT.value or comes_off(restored, mark)):
+        return False
+    height, width = rgba.shape[:2]
+    near = [(mark.x + dx, mark.y + dy, mark.size) for dy in (0, -1, 1) for dx in (0, -1, 1)]
+    near.append((mark.x + 1, mark.y + 1, mark.size - 2))
+    boxes = [Mark(x, y, side, mark.profile, 0.0, True) for x, y, side in near
+             if 0 <= x <= width - side and 0 <= y <= height - side]
+    return _calmest(rgba, boxes, passes).box == mark.box
+
+
 def too_dark(rgba: np.ndarray, mark: Mark, times: int = 1) -> float:
     """Share of the star's pixels that are too dark to hold that many stars. Blending white at alpha a
     leaves no channel below a*255, so a patch that is darker there cannot have them on it."""
@@ -326,22 +343,25 @@ def _by_size(rgba: np.ndarray, mark: Mark) -> list[tuple[float, Mark]]:
     return found
 
 
-def _calmer(rgba: np.ndarray, given: Mark, other: Mark) -> Mark:
-    """Of two boxes, the one whose removal leaves fewer edges behind: the right one takes the star's
-    outline away, a wrong one leaves a rim or digs a dark one."""
-    if given.box == other.box:
-        return other
+def _calmest(rgba: np.ndarray, marks: list[Mark], passes: int = 1) -> Mark:
+    """The box whose removal leaves the fewest edges behind: the right one takes the star's outline
+    away, a wrong one leaves a rim or digs a dark one. The first of equals is kept."""
     pad = 3
-    left, top = max(min(given.x, other.x) - pad, 0), max(min(given.y, other.y) - pad, 0)
-    crop = rgba[top:max(given.y + given.size, other.y + other.size) + pad,
-                left:max(given.x + given.size, other.x + other.size) + pad]
+    left, top = max(min(m.x for m in marks) - pad, 0), max(min(m.y for m in marks) - pad, 0)
+    crop = rgba[top:max(m.y + m.size for m in marks) + pad, left:max(m.x + m.size for m in marks) + pad]
 
     def edges(mark: Mark) -> float:
-        out = unblend(crop, Mark(mark.x - left, mark.y - top, mark.size, mark.profile, 0.0, False))
+        out = crop
+        for _ in range(passes):
+            out = unblend(out, Mark(mark.x - left, mark.y - top, mark.size, mark.profile, 0.0, False))
         colour = out[..., :3].astype(np.float32)
         return float(np.abs(np.diff(colour, axis=0)).sum() + np.abs(np.diff(colour, axis=1)).sum())
 
-    return other if edges(other) < edges(given) else given
+    return min(marks, key=edges)
+
+
+def _calmer(rgba: np.ndarray, given: Mark, other: Mark) -> Mark:
+    return given if given.box == other.box else _calmest(rgba, [given, other])
 
 
 def find_colour(rgba: np.ndarray) -> Mark | None:
