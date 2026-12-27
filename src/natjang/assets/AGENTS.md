@@ -113,6 +113,7 @@ natjang compare atlas/atlas.json --out qa/c.png --json    # 1프레임 그림과
   `mark_at_empty`(경고)면 그 자리에서 걷어 낼 별을 찾지 못했거나 상자가 그림 밖이라는 뜻입니다. 별은 남아 있을 수 있습니다.
 - `gemini_mark_removed`가 참고(note)면 지운 흔적이 이상하지 않다는 뜻입니다(`--trust-mark-spot`이나 파일 기록일 때만). 경고면 그 자리를 확대해 보세요.
 - `mark_spot_empty`의 `value.reason`이 `too_dark`면 별이 없다고 보면 됩니다.
+- `mark_spot_unknown`(참고)은 잰 크기가 아닌 그림에서 `--trust-mark-spot`이 별을 찾지 못했거나 점수가 0.60 미만이어 따로 지우지 않았다는 뜻입니다. 별을 찾아 지웠으면 붙지 않습니다.
 - 아이콘·타일 한 장은 `--single`을 주세요. 시트에는 쓰지 마세요(격자가 틀려도 경고하지 않습니다). `--single --key transparent`는
   배경을 안 뺀 그림에도 쓰지 마세요(가장자리에서 잘려도 참고로만 알립니다).
 - `key_leftover` 상자의 `seed`는 `extra_seeds`에 넣을 좌표입니다. 그림 색인지 먼저 확인하세요.
@@ -138,7 +139,7 @@ natjang compare atlas/atlas.json --out qa/c.png --json    # 1프레임 그림과
   1프레임 그림과의 차이가 아닙니다. 따로 있는 1프레임 그림은 `--base`나 `--still`로 주세요.
 - `head_residual`, `colour_l1`이 다른 동작보다 뚜렷이 큰 곳, `head_scale`이 1에서 먼 곳부터 보세요. 자세, 든 도구, 방향이
   달라도 커지므로 값만으로 "다른 그림"이라고 말하지 마세요. 머리 위에 도구가 있으면 `head_*`는 도구를 잽니다.
-- `head_scale_at_limit`이 참인 값, `compare_size_skipped`로 빈 크기 값은 크기 근거로 쓰지 마세요.
+- `head_scale_at_limit`이 참인 값, `compare_size_skipped`로 빈 크기 값은 크기 근거로 쓰지 마세요. `--frames-png` 폴더와 그 안의 프레임 파일은 옆의 `*.frames.json`에 적힌 출력 칸(`ow`×`oh`)이 같으면 같은 배율로 봅니다.
 - 무엇이 다른지(머리 크기, 옷 색, 방향 등)를 그림에서 본 대로 사용자에게 말하고, 다시 만들지는 사용자가 정합니다.
 
 ## 종료 코드

@@ -156,6 +156,29 @@ def test_frame_files_and_folders(cli, pictures):
     assert code == 0 and len(payload["items"][0]["frames"]) == 2
 
 
+def test_natjang_frames_folders_share_their_output_cell(cli, tmp_path):
+    """--frames-png crops each frame tight, so crops of two sheets measure differently by more than 1 px;
+    the ow, oh their own frames.json records are the cell both were drawn in (S79)."""
+    synth.save(synth.sheet([synth.walk_cycle()]), tmp_path / "a.png")
+    synth.save(synth.sheet([[big_head(lead) for lead in (1, 0, -1, 0)]]), tmp_path / "b.png")
+    for name in ("a", "b"):
+        code, payload = cli("process", f"{name}.png", "--out-dir", f"out_{name}", "--grid", "4x1",
+                            "--preset", "icon", "--cell", "160", "--frames-png")
+        assert code == 0 and payload["items"][0]["out_cell"] == [160, 160]
+    assert Image.open(tmp_path / "out_a/a_frames/row0_0.png").size != Image.open(tmp_path / "out_b/b_frames/row0_0.png").size
+    code, payload = cli("compare", "out_a/a_frames", "out_b/b_frames", "--out", "c.png")
+    assert code == 0
+    assert all(item["same_scale"] for item in payload["items"])
+    assert all(f["height_ratio"] is not None and f["head_scale"] is not None
+               for item in payload["items"] for f in item["frames"])
+    assert "compare_size_skipped" not in [w["code"] for w in payload["warnings"]]
+    # a frame file of one folder as the still of the other stands on the same recorded cell
+    code, payload = cli("compare", "out_b/b_frames", "--still", "out_a/a_frames/row0_0.png", "--out", "d.png")
+    item = payload["items"][0]
+    assert code == 0 and item["same_scale"] and item["median"]["height_ratio"] is not None
+    assert all(f["width_ratio"] is not None for f in item["frames"])
+
+
 def test_another_cell_size_leaves_size_values_empty(cli, pictures):
     synth.save(synth.sheet([[synth.character(0, 512)]], size=512), pictures / "large.png")
     code, payload = cli("compare", "right.png", "--grid", "4x1", "--still", "large.png", "--out", "c.png")

@@ -15,8 +15,9 @@ Everything drawn counts, weapons and effects included: "head" means the top 35% 
 
 from __future__ import annotations
 
+import json
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
@@ -452,12 +453,42 @@ def _listed_groups(rgba: np.ndarray, listed: list) -> list[tuple[str, list]]:
     return [(label, sorted(cells, key=lambda item: _natural(item[0]))) for label, cells in groups.items()]
 
 
+def _recorded_cell(path: Path) -> tuple[int, int] | None:
+    """(ow, oh) the natjang --frames-png listing beside a frame file records for it, or None. Frames
+    written for the same output cell share one pixel scale however their tight crops measure, though
+    the crop sizes alone (differing by more than a pixel) would say otherwise (S79)."""
+    folder = path.parent
+    if not folder.name.endswith("_frames"):
+        return None
+    listing = folder.parent / f"{folder.name[:-len('_frames')]}.frames.json"
+    try:
+        data = json.loads(listing.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or data.get("generator") != manifest.GENERATOR \
+            or data.get("kind") != "frames" or data.get("schema") != 1:
+        return None
+    frames = data.get("frames")
+    for frame in frames if isinstance(frames, list) else []:
+        recorded = frame.get("file") if isinstance(frame, dict) else None
+        if not isinstance(recorded, str):
+            continue
+        named = PurePosixPath(recorded.replace("\\", "/"))
+        if named.name == path.name and named.parent.name == folder.name \
+                and manifest.is_int(frame.get("ow")) and manifest.is_int(frame.get("oh")) \
+                and frame["ow"] > 0 and frame["oh"] > 0:
+            return frame["ow"], frame["oh"]
+    return None
+
+
 def _file_groups(args, paths: list[Path], read: list[Path], findings: list[dict]) -> list[tuple[str, list]]:
-    """One frame per file: each folder, or folder in a zip, is one motion; loose files are one more."""
+    """One frame per file: each folder, or folder in a zip, is one motion; loose files are one more.
+    Each frame is (name, picture, its recorded output cell or None)."""
     out, singles, groups = Path(args.out).resolve(), [], []
 
     def keyed(sources):
-        return [(s.name, _keyed(s, args.key, findings)) for s in sources if s.origin != out]
+        return [(s.name, _keyed(s, args.key, findings), _recorded_cell(s.origin))
+                for s in sources if s.origin != out]
 
     for path in paths:
         found = inputs.collect(path)
@@ -571,28 +602,31 @@ def _from_files(args, findings: list[dict]) -> tuple[list[dict], list[Path]]:
     else:
         groups = _file_groups(args, paths, read, findings)
 
-    cells, named = {}, {}
+    cells, named, cell_size = {}, {}, {}
     for label, listed_cells in groups:
         label = _fresh(label, named)
         keys = []
-        for name, cell in listed_cells:
+        for entry in listed_cells:  # (name, picture) from a sheet, or (name, picture, recorded cell) from files
+            name, cell = entry[0], entry[1]
             if not cell[..., 3].any():
                 if args.rect or listed or one is None:
                     _note(findings, "compare_frames_empty", f"{label}: 그림이 없는 프레임은 뺐습니다: {name}")
                 continue
             key = _fresh(name if name not in cells else f"{label}:{name}", cells)
             cells[key] = cell
+            cell_size[key] = entry[2] if len(entry) > 2 else None
             keys.append(key)
         if keys:
             named[label] = keys
     if not named:
         raise NatjangError("no_frames", "동작 입력에 그림이 있는 프레임이 없습니다.", "동작 그림과 자르는 방법을 확인하세요.")
 
-    given, one_picture = None, one is not None
+    given, one_picture, still_cell = None, one is not None, None
     if args.still:
         name, still, origin = _outside_still(args, findings)
         given = (name, still)
         one_picture = one_picture and origin == read[-1]  # the still is in the motion picture
+        still_cell = _recorded_cell(origin)
         read.append(origin)
     elif args.still_rect:
         if one is None:
@@ -606,10 +640,13 @@ def _from_files(args, findings: list[dict]) -> tuple[list[dict], list[Path]]:
         names = named[label]
         still_name, still = given if given else (still_key, cells[still_key])
         frames = [cells[n] for n in names]
-        # one picture has one pixel scale; separate files must at least share the canvas size
+        # one picture has one pixel scale; separate files must at least share the canvas size, or the
+        # output cell natjang's own frames.json recorded for both
+        base_cell = still_cell if given else cell_size.get(still_key)
         same = [bool(args.same_scale or one_picture
-                     or abs(c.shape[0] - still.shape[0]) <= 1 and abs(c.shape[1] - still.shape[1]) <= 1)
-                for c in frames]
+                     or abs(c.shape[0] - still.shape[0]) <= 1 and abs(c.shape[1] - still.shape[1]) <= 1
+                     or base_cell is not None and cell_size.get(n) == base_cell)
+                for n, c in zip(names, frames)]
         # frames on one canvas size stand on one ground line, so that a jump shows as a jump
         level = None
         if len({c.shape[:2] for c in frames}) == 1 and not args.rect and not listed:
@@ -654,11 +691,12 @@ def _from_atlas(args, source: Path, findings: list[dict]) -> tuple[list[dict] | 
     moving = {f for frames in groups.values() for f in frames}
     groups.update({s: [s] for s in sprites if s not in moving and s not in groups})
 
-    given, from_page = None, False
+    given, from_page, still_cell = None, False, None
     if args.still:
         name, still, origin = _outside_still(args, findings)
         given = (name, still)
         from_page = origin in {path.resolve() for path, _, _ in loaded}
+        still_cell = _recorded_cell(origin)
         read.append(origin)
     elif args.still_rect:
         from_page = True
@@ -678,7 +716,8 @@ def _from_atlas(args, source: Path, findings: list[dict]) -> tuple[list[dict] | 
         names, frames = groups[label], [sprites[n] for n in groups[label]]
         if given:
             still_name, still, shown = given[0], given[1], _art(given[1])
-            same = [bool(args.same_scale or from_page or (f["oh"], f["ow"]) == still.shape[:2]) for f in frames]
+            same = [bool(args.same_scale or from_page or (f["oh"], f["ow"]) == still.shape[:2]
+                         or still_cell is not None and (f["ow"], f["oh"]) == still_cell) for f in frames]
         else:
             base = sprites[still_key]
             still_name, still, shown = still_key, cell_of(pages, base), drawn(still_key)

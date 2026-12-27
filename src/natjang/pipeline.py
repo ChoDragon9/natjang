@@ -553,7 +553,9 @@ def _listed_mark(rgba: np.ndarray, background: chroma.Background, remove: bool, 
     if trust and at is None and not (told or trusted):
         if (wide, high) in watermark.MEASURED_SPOTS:
             faint.append(_spot_left(rgba, mark, spot))
-        else:
+        elif mark is None or mark.score < limits.MARK_SNAP.value:
+            # only when trust did nothing extra: a star it did find and take off here is already
+            # said by gemini_mark_removed, and saying the spot was left would be false (S79)
             faint.append(finding(
                 "mark_spot_unknown", f"--trust-mark-spot: {wide}x{high}은 별 자리를 잰 크기가 아니고, 색까지 봐도 "
                 "뚜렷한 별이 없어 따로 지우지 않았습니다.", level="note",
