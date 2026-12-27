@@ -1,8 +1,8 @@
-"""natjang optimize: shrink what the screen shows — to the size it is displayed at, as WebP quality 75.
+"""natjang optimize: shrink what the screen shows — to the size it is displayed at, as WebP quality 85.
 
 The input is an image folder (or pictures) or a natjang atlas manifest (``pack``). Nothing is changed
 in place: every output goes to ``--out``. A picture is resampled by the scale the user gives, never
-above 1.0, and written as WebP at quality 75 (PNG files too, with ``--convert-png``). For an atlas
+above 1.0, and written as WebP at quality 85 (PNG files too, with ``--convert-png``). For an atlas
 manifest the pages, sprite rectangles, anchors, cells and sha256 are rewritten together so that
 ``pack --check`` still holds.
 """
@@ -22,7 +22,7 @@ from . import atlas, inputs, manifest, report
 from .limits import Limit
 from .report import NatjangError, finding
 
-QUALITY = 75
+QUALITY = 85
 ALPHA_QUALITY = 90
 METHOD = 6
 DPR = 2.0
@@ -64,8 +64,8 @@ def _positive(text: str) -> float:
 def add_parsers(commands, parser_class) -> None:
     """Register ``optimize`` on an argparse subparsers object."""
     shrink = commands.add_parser("optimize", allow_abbrev=False,
-                                 help="화면에 보이는 크기로 줄이고 WebP quality 75로 다시 씀 (입력은 그대로)",
-                                 description="그림 폴더나 natjang 아틀라스 manifest를 화면 표시 크기에 맞춰 줄이고 WebP quality 75로 "
+                                 help="화면에 보이는 크기로 줄이고 WebP quality 85로 다시 씀 (입력은 그대로)",
+                                 description="그림 폴더나 natjang 아틀라스 manifest를 화면 표시 크기에 맞춰 줄이고 WebP quality 85로 "
                                              "다시 씁니다. 아틀라스는 페이지·좌표·앵커·셀·sha256을 같이 갱신합니다.")
     shrink.add_argument("input", help="그림(PNG·WebP) 폴더, 그림 파일, 또는 natjang atlas .json")
     shrink.add_argument("--out", required=True, help="출력 폴더 (입력은 바꾸지 않음)")
@@ -152,7 +152,7 @@ def _resize(rgba: np.ndarray, width: int, height: int, resample: str) -> np.ndar
 
 
 def _encode(rgba: np.ndarray, suffix: str, args) -> bytes:
-    """WebP at quality 75 (or PNG). An all-opaque picture drops its alpha channel."""
+    """WebP at quality 85 (or PNG). An all-opaque picture drops its alpha channel."""
     page = rgba if not (rgba[..., 3] == 255).all() else np.ascontiguousarray(rgba[..., :3])
     return atlas.encode(page, suffix, quality=args.quality, alpha_quality=args.alpha_quality,
                         method=args.method, lossless=False)

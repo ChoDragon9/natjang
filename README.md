@@ -46,7 +46,7 @@ natjang process parts/ --out-dir out --parts --max-files 500    # 따로 떨어�
 natjang process atlas.png --out-dir out --rects parts.json       # 파츠 시트를 위치 목록대로 자르기
 natjang assemble out/atlas.parts.json --out new.png              # 고친 파츠를 원래 자리에 다시 붙이기
 natjang compare atlas/atlas.json --out qa/compare.png --json    # 1프레임 그림과 동작을 나란히 (판정 없음)
-natjang optimize atlas/atlas.json --out small --max-display-px 80 --json   # 화면 표시 크기로 줄이고 WebP q75로
+natjang optimize atlas/atlas.json --out small --max-display-px 80 --json   # 화면 표시 크기로 줄이고 WebP q85로
 natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
 ```
 
@@ -206,7 +206,7 @@ natjang compare atlas/atlas.json --still-rect 2,2,61,155 --out qa/c.png     # �
 
 ## 화면에 보이는 크기로 줄이기 (`optimize`)
 
-그림 폴더나 `pack`이 만든 아틀라스 manifest를 **실제 화면에 그리는 화소 크기**에 맞춰 줄이고 WebP quality 75(알파 90)로 다시
+그림 폴더나 `pack`이 만든 아틀라스 manifest를 **실제 화면에 그리는 화소 크기**에 맞춰 줄이고 WebP quality 85(알파 90)로 다시
 씁니다. 입력은 바꾸지 않고 모든 출력을 `--out` 폴더에 씁니다(아틀라스는 페이지·스프라이트 좌표·기준점·칸·`sha256`을 같이
 고쳐 `pack --check`가 그대로 통과합니다).
 
@@ -219,11 +219,11 @@ natjang optimize assets/ --out assets_opt --display-scale 0.5 --convert-png --js
 
 - 배율 고르기(서로 배타적): `--display-scale S`(0<S<=1, 기기 화소 배율), `--max-display-px N`(표시 최대 CSS px × `--dpr`, 기본 2),
   `--sizes 파일.json`(`{"default": 80, "파일.png" 또는 "스프라이트 이름": 96}`, CSS px). 세 옵션을 다 빼면 자르지 않고
-  WebP q75로만 다시 씁니다. **올리지 않습니다**: `max-display-px`·`sizes`는 1.0에서 멈추고, `--display-scale`이 1을 넘으면
+  WebP q85로만 다시 씁니다. **올리지 않습니다**: `max-display-px`·`sizes`는 1.0에서 멈추고, `--display-scale`이 1을 넘으면
   사용 오류입니다.
 - 기준 길이: 그림 폴더는 그림의 긴 변, 아틀라스는 스프라이트의 출력 칸(`ow`×`oh`)입니다. 아틀라스 한 페이지에 여러 스프라이트가
   있으면 페이지마다 하나의 배율을 쓰고, **가장 큰 배율이 이깁니다**(어느 것도 화면 크기보다 적은 화소를 받지 않게).
-- `--quality 75`, `--alpha-quality 90`, `--method 6`(기본). 알파가 모두 불투명한 그림은 RGB로(알파 채널 없이), 투명한 곳이 있는
+- `--quality 85`, `--alpha-quality 90`, `--method 6`(기본). 알파가 모두 불투명한 그림은 RGB로(알파 채널 없이), 투명한 곳이 있는
   그림은 RGBA로 WebP에 씁니다. `--convert-png`면 `.png`도 `.webp`로 바꿔 쓰고(이름과 manifest의 `file`이 `.webp`로 바뀝니다),
   없으면 `.png` 그대로 둡니다. `--resample lanczos`(기본) 또는 `nearest`(도트 그림).
 - 페이지를 줄일 때 리샘플이 여백으로 번진 화소는 지우고, manifest의 `gutter`는 `int(gutter×배율)`로 바꿉니다. 배율을 안 바꿨는데

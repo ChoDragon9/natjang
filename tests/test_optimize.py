@@ -1,4 +1,4 @@
-"""natjang optimize: shrink to the size the screen shows (never up), write WebP q75, and keep an atlas
+"""natjang optimize: shrink to the size the screen shows (never up), write WebP q85, and keep an atlas
 manifest consistent with the pages. Synthetic pictures only."""
 
 import hashlib
@@ -123,15 +123,17 @@ def test_folder_mode_converts_png_saves_bytes_and_leaves_the_input_alone(cli, tm
     assert {p.name: digest(p) for p in (tmp_path / "pics").iterdir()} == before  # input untouched
 
 
-def test_quality_defaults_to_75_and_a_higher_quality_gives_other_bytes(cli, tmp_path):
+def test_quality_defaults_to_85_and_an_explicit_quality_is_honoured(cli, tmp_path):
     (tmp_path / "pics").mkdir()
     synth.save(synth.sheet([[synth.character(0)]]), tmp_path / "pics/hero.png")
     cli("optimize", "pics", "--out", "a", "--convert-png")
-    cli("optimize", "pics", "--out", "b", "--convert-png", "--quality", "75")
-    cli("optimize", "pics", "--out", "c", "--convert-png", "--quality", "95")
-    a, b, c = (tmp_path / d / "hero.webp" for d in ("a", "b", "c"))
-    assert a.read_bytes() == b.read_bytes()  # default is 75
-    assert len(c.read_bytes()) > len(a.read_bytes())  # 95 keeps more
+    cli("optimize", "pics", "--out", "b", "--convert-png", "--quality", "85")
+    cli("optimize", "pics", "--out", "c", "--convert-png", "--quality", "75")
+    cli("optimize", "pics", "--out", "d", "--convert-png", "--quality", "95")
+    a, b, c, d = (tmp_path / name / "hero.webp" for name in ("a", "b", "c", "d"))
+    assert a.read_bytes() == b.read_bytes()  # default is 85
+    assert c.read_bytes() != a.read_bytes() and len(c.read_bytes()) < len(a.read_bytes())  # 75 still works
+    assert len(d.read_bytes()) > len(a.read_bytes())  # 95 keeps more
 
 
 def test_it_never_upscales(cli, tmp_path):
