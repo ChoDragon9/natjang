@@ -186,6 +186,18 @@ def test_reencoding_that_gains_nothing_keeps_the_original_bytes(cli, tmp_path):
     assert payload["metrics"]["kept_original"] == 1
 
 
+def test_jpeg_is_skipped_not_written_as_webp_under_a_jpg_name(cli, tmp_path):
+    (tmp_path / "pics").mkdir()
+    rng = np.random.default_rng(0)
+    Image.fromarray((rng.random((64, 64, 3)) * 255).astype(np.uint8), "RGB").save(tmp_path / "pics/photo.jpg", quality=90)
+    synth.save(synth.sheet([synth.walk_cycle()]), tmp_path / "pics/hero.png")
+    code, payload = cli("optimize", "pics", "--out", "small", "--display-scale", "0.5", "--convert-png")
+    assert code == 0 and [item["file"] for item in payload["items"]] == ["hero.png"]
+    assert payload["metrics"]["skipped"] == 1 and sorted(p.name for p in (tmp_path / "small").iterdir()) == ["hero.webp"]
+    note = payload["warnings"][0]
+    assert note["code"] == "optimize_skipped" and note["level"] == "note" and "photo.jpg" in note["message"]
+
+
 def test_a_broken_manifest_fails_before_writing_anything(cli):
     manifest_path, _ = make_atlas(cli)
     data = json.loads(open(manifest_path, encoding="utf-8").read())

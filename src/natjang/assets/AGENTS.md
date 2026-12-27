@@ -157,7 +157,7 @@ natjang optimize atlas/atlas.json --out small --max-display-px 80 --json   # 화
   팔레트 PNG(색 색인)는 배율 1.0이거나 `--resample nearest`면 무손실 WebP로 씁니다(`items[].lossless`, 화소 그대로, q85보다 작음).
 - `--json`의 `metrics`(`bytes_before`, `bytes_after`, `saved_pct`, `converted`, `lossless`, `grew`, `skipped`)를 사용자에게 그대로 보고하세요.
   `target_exceeded`는 `--target-mb`를 준 만큼 넘었다는 경고, `optimize_grew`는 결과가 원본보다 커졌다는 경고(`value`=커진 바이트,
-  `metrics.grew`), `optimize_skipped`는 그림이 아니거나 움직이는 파일을 건너뛰었다는 참고입니다.
+  `metrics.grew`), `optimize_skipped`는 그림이 아니거나 움직이는 파일, JPEG(`.jpg`·`.jpeg`)를 건너뛰었다는 참고입니다(optimize 는 PNG·WebP만 씁니다).
 
 ## 종료 코드
 

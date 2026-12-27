@@ -237,7 +237,7 @@ natjang optimize assets/ --out assets_opt --display-scale 0.5 --convert-png --js
 - 입력이 아틀라스 폴더면(폴더 안 natjang manifest가 하나) 그 manifest로 아틀라스처럼 처리하고, 둘 이상이면 `several_atlases`로
   하나를 고르게 합니다. manifest에 적힌 페이지 그림 하나만 주면 `atlas_page`(오류)로 그 manifest를 주라고 알립니다 — 그림만 줄이면
   좌표·sha256이 맞지 않습니다.
-- 그림이 아닌 파일과 움직이는 그림은 건너뛰고 `optimize_skipped` 참고로 알립니다. `--target-mb M`을 주면 전체 출력이 M MB를 넘을 때
+- 그림이 아닌 파일, 움직이는 그림, JPEG(`.jpg`·`.jpeg`)는 건너뛰고 `optimize_skipped` 참고로 알립니다(optimize 는 PNG·WebP만 다시 씁니다 — `.jpg` 이름에 WebP 바이트를 쓰지 않으려고 예전에는 그렇게 나왔습니다). `--target-mb M`을 주면 전체 출력이 M MB를 넘을 때
   `target_exceeded`(경고)와 `metrics.within_target`을 함께 내고, `--json`에는 파일마다 `bytes_before`·`bytes_after`·
   `saved_bytes`·`saved_pct`·`scale`·`size`·`new_size`·`format`·`converted`·`lossless`와 전체 `metrics`(… `lossless`·`grew`)가 있습니다.
 - 확인하지 못한 것: 줄인 그림을 화면에서 눈으로 보지는 않았습니다(도트 그림은 `--resample nearest`, 특히 정수 배율이 안전합니다).

@@ -65,9 +65,10 @@ def _positive(text: str) -> float:
 def add_parsers(commands, parser_class) -> None:
     """Register ``optimize`` on an argparse subparsers object."""
     shrink = commands.add_parser("optimize", allow_abbrev=False,
-                                 help="화면에 보이는 크기로 줄이고 WebP quality 85로 다시 씀 (입력은 그대로)",
+                                 help="화면에 보이는 크기로 줄이고 WebP quality 85로 다시 씀 (팔레트 PNG는 무손실, 입력은 그대로)",
                                  description="그림 폴더나 natjang 아틀라스 manifest를 화면 표시 크기에 맞춰 줄이고 WebP quality 85로 "
-                                             "다시 씁니다. 아틀라스는 페이지·좌표·앵커·셀·sha256을 같이 갱신합니다.")
+                                             "다시 씁니다(색이 평면인 팔레트 PNG는 무손실 WebP). 아틀라스는 페이지·좌표·앵커·셀·sha256을 같이 "
+                                             "갱신합니다. JPEG는 건너뜁니다.")
     shrink.add_argument("input", help="그림(PNG·WebP) 폴더, 그림 파일, 또는 natjang atlas .json")
     shrink.add_argument("--out", required=True, help="출력 폴더 (입력은 바꾸지 않음)")
     size = shrink.add_mutually_exclusive_group()
@@ -81,7 +82,8 @@ def add_parsers(commands, parser_class) -> None:
                            "값에 --dpr을 곱해 기기 화소 목표로 씀")
     shrink.add_argument("--dpr", type=_positive, default=DPR, metavar="N",
                         help=f"--max-display-px, --sizes 의 CSS px를 기기 화소로 바꾸는 배율 (기본 {DPR:g})")
-    shrink.add_argument("--quality", type=_ranged(int, 0, 100), default=QUALITY, help=f"WebP 품질 (기본 {QUALITY})")
+    shrink.add_argument("--quality", type=_ranged(int, 0, 100), default=QUALITY,
+                        help=f"손실 WebP 품질 (기본 {QUALITY}). 팔레트 PNG는 무손실로 씁니다")
     shrink.add_argument("--alpha-quality", type=_ranged(int, 0, 100), default=ALPHA_QUALITY,
                         help=f"WebP 알파 품질 (기본 {ALPHA_QUALITY})")
     shrink.add_argument("--method", type=_ranged(int, 0, 6), default=METHOD, help=f"WebP 압축 노력 0~6 (기본 {METHOD})")
@@ -305,6 +307,9 @@ def _run_pictures(args, out: Path, findings: list[dict]) -> dict:
         skipped += [{"file": p.name, "reason": "not_an_image"} for p in sorted(source_dir.iterdir())
                     if p.is_file() and not p.name.startswith(".") and p.name not in seen]
     for source in sources:
+        if Path(source.name).suffix.lower() in (".jpg", ".jpeg"):  # not written as WebP under a .jpg name
+            skipped.append({"file": source.name, "reason": "jpeg"})
+            continue
         loaded = inputs.decode(source)
         if any(c.startswith("animation") for c in loaded.info["converted"]):
             skipped.append({"file": source.name, "reason": "animated"})
@@ -329,9 +334,9 @@ def _run_pictures(args, out: Path, findings: list[dict]) -> dict:
                            lossless=lossless and not kept))
     if skipped:
         findings.append(finding(
-            "optimize_skipped", f"그림이 아니거나 움직이는 그림이라 건너뛴 파일 {len(skipped)}개: "
+            "optimize_skipped", f"건너뛴 파일 {len(skipped)}개(그림이 아니거나, 움직이거나, JPEG): "
                                 + ", ".join(s["file"] for s in skipped[:6]) + (" 외" if len(skipped) > 6 else ""),
-            level="note", value=len(skipped), next_action="그 파일은 그대로 두었습니다."))
+            level="note", value=len(skipped), next_action="그 파일은 그대로 두었습니다. optimize 는 PNG·WebP만 다시 씁니다."))
     return {"items": items, "findings": findings, "targets": targets, "skipped": skipped,
             "protected": {s.origin for s in sources} | {Path(args.input).resolve()}}
 
