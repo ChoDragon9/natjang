@@ -14,7 +14,7 @@
   ([docs/criteria.md](docs/criteria.md)의 `measured`).
 - **게임 엔진에서 읽어 보지 않았습니다.** manifest 형식도 특정 엔진에 맞춘 것이 아닙니다. 아틀라스의 여백은 원래 크기에서
   저장 손실만 확인했고, 확대·축소 때의 번짐은 시험하지 않았습니다.
-- 0.14.0의 테스트는 Python 3.12, SciPy 1.18.1에서 돌렸습니다. 최소 버전(Python 3.11, SciPy 1.11)에서는 돌려 보지 않았습니다.
+- 0.15.0의 테스트는 Python 3.12, SciPy 1.18.1에서 돌렸습니다. 최소 버전(Python 3.11, SciPy 1.11)에서는 돌려 보지 않았습니다.
 - 별 마크 감지는 합성 시트에서도 틀립니다. 마크 없는 60장 중 2장에 경고했고, 마크를 넣은 120건 중 7건은 못 찾았고 5건은 1~3px 어긋났습니다.
 - 문턱값 가운데 상당수는 다른 프로젝트 하나의 기본값(선례)이라 경고에만 씁니다. [docs/criteria.md](docs/criteria.md)
 
@@ -46,6 +46,7 @@ natjang process parts/ --out-dir out --parts --max-files 500    # 따로 떨어�
 natjang process atlas.png --out-dir out --rects parts.json       # 파츠 시트를 위치 목록대로 자르기
 natjang assemble out/atlas.parts.json --out new.png              # 고친 파츠를 원래 자리에 다시 붙이기
 natjang compare atlas/atlas.json --out qa/compare.png --json    # 1프레임 그림과 동작을 나란히 (판정 없음)
+natjang optimize atlas/atlas.json --out small --max-display-px 80 --json   # 화면 표시 크기로 줄이고 WebP q75로
 natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
 ```
 
@@ -202,6 +203,35 @@ natjang compare atlas/atlas.json --still-rect 2,2,61,155 --out qa/c.png     # �
   `h` 키 비율 `c` 색 차이입니다. 한 줄에 12프레임씩 놓습니다.
 - 확인하지 못한 것: 값이 사람이 보는 "다름"과 얼마나 맞는지는 시험하지 않았습니다. 옆모습 기준에 앞모습 동작처럼 방향이
   다르면 같은 캐릭터여도 값이 큽니다.
+
+## 화면에 보이는 크기로 줄이기 (`optimize`)
+
+그림 폴더나 `pack`이 만든 아틀라스 manifest를 **실제 화면에 그리는 화소 크기**에 맞춰 줄이고 WebP quality 75(알파 90)로 다시
+씁니다. 입력은 바꾸지 않고 모든 출력을 `--out` 폴더에 씁니다(아틀라스는 페이지·스프라이트 좌표·기준점·칸·`sha256`을 같이
+고쳐 `pack --check`가 그대로 통과합니다).
+
+```sh
+natjang optimize atlas/atlas.json --out small --max-display-px 80 --json     # 칸을 80 CSS px로 그릴 때 (--dpr 2 → 160 기기 px)
+natjang optimize atlas/atlas.json --out small --display-scale 0.5 --json     # 화면에 원본의 0.5배 기기 화소로 그릴 때
+natjang optimize atlas/atlas.json --out small --sizes sizes.json --convert-png
+natjang optimize assets/ --out assets_opt --display-scale 0.5 --convert-png --json   # 그림 폴더: png도 webp로
+```
+
+- 배율 고르기(서로 배타적): `--display-scale S`(0<S<=1, 기기 화소 배율), `--max-display-px N`(표시 최대 CSS px × `--dpr`, 기본 2),
+  `--sizes 파일.json`(`{"default": 80, "파일.png" 또는 "스프라이트 이름": 96}`, CSS px). 세 옵션을 다 빼면 자르지 않고
+  WebP q75로만 다시 씁니다. **올리지 않습니다**: `max-display-px`·`sizes`는 1.0에서 멈추고, `--display-scale`이 1을 넘으면
+  사용 오류입니다.
+- 기준 길이: 그림 폴더는 그림의 긴 변, 아틀라스는 스프라이트의 출력 칸(`ow`×`oh`)입니다. 아틀라스 한 페이지에 여러 스프라이트가
+  있으면 페이지마다 하나의 배율을 쓰고, **가장 큰 배율이 이깁니다**(어느 것도 화면 크기보다 적은 화소를 받지 않게).
+- `--quality 75`, `--alpha-quality 90`, `--method 6`(기본). 알파가 모두 불투명한 그림은 RGB로(알파 채널 없이), 투명한 곳이 있는
+  그림은 RGBA로 WebP에 씁니다. `--convert-png`면 `.png`도 `.webp`로 바꿔 쓰고(이름과 manifest의 `file`이 `.webp`로 바뀝니다),
+  없으면 `.png` 그대로 둡니다. `--resample lanczos`(기본) 또는 `nearest`(도트 그림).
+- 페이지를 줄일 때 리샘플이 여백으로 번진 화소는 지우고, manifest의 `gutter`는 `int(gutter×배율)`로 바꿉니다. 배율을 안 바꿨는데
+  다시 인코딩이 원본보다 작지 않으면 원본 바이트를 그대로 씁니다(`kept_original`).
+- 그림이 아닌 파일과 움직이는 그림은 건너뛰고 `optimize_skipped` 참고로 알립니다. `--target-mb M`을 주면 전체 출력이 M MB를
+  넘을 때 `target_exceeded`(경고)와 `metrics.within_target`을 함께 내고, `--json`에는 파일마다 `bytes_before`·`bytes_after`·
+  `saved_bytes`·`saved_pct`·`scale`·`size`·`new_size`·`format`·`converted`와 전체 `metrics`가 있습니다.
+- 확인하지 못한 것: 줄인 그림을 화면에서 눈으로 보지는 않았습니다(도트 그림은 `--resample nearest`, 특히 정수 배율이 안전합니다).
 
 ## 그 밖의 옵션
 

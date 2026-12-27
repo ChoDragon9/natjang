@@ -20,6 +20,7 @@ natjang pack out --out atlas/atlas.webp --json        # 아틀라스 + atlas.jso
 natjang pack --check atlas/atlas.json --json          # 쓰지 않고 검사
 natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zoom-edges --json
 natjang compare atlas/atlas.json --out qa/c.png --json    # 1프레임 그림과 동작을 나란히 (판정 없음)
+natjang optimize atlas/atlas.json --out small --max-display-px 80 --json   # 화면 표시 크기로 줄이고 WebP q75로
 ```
 
 ## 배경 제거 옵션
@@ -141,6 +142,19 @@ natjang compare atlas/atlas.json --out qa/c.png --json    # 1프레임 그림과
   달라도 커지므로 값만으로 "다른 그림"이라고 말하지 마세요. 머리 위에 도구가 있으면 `head_*`는 도구를 잽니다.
 - `head_scale_at_limit`이 참인 값, `compare_size_skipped`로 빈 크기 값은 크기 근거로 쓰지 마세요. `--frames-png` 폴더와 그 안의 프레임 파일은 옆의 `*.frames.json`에 적힌 출력 칸(`ow`×`oh`)이 같으면 같은 배율로 봅니다.
 - 무엇이 다른지(머리 크기, 옷 색, 방향 등)를 그림에서 본 대로 사용자에게 말하고, 다시 만들지는 사용자가 정합니다.
+
+## 화면 표시 크기로 줄이기
+
+사용자가 화면에 보이는 실제 크기를 말하고 줄이라고 할 때만 `optimize`를 씁니다. 입력은 바꾸지 않고 `--out` 폴더에 씁니다.
+
+- 배율은 `--display-scale S`(0<S<=1, 기기 화소), `--max-display-px N`(표시 최대 CSS px × `--dpr`, 기본 2), `--sizes 파일.json`
+  (`{"default": 80, "파일.png" 또는 "스프라이트 이름": 96}`, CSS px) 중 하나. 표시 크기를 모르면 임의로 정하지 말고 사용자에게 묻고,
+  세 옵션을 다 뺀 채라면 자르지 않고 WebP q75로만 다시 씁니다. `--display-scale`이 1을 넘으면 사용 오류입니다(올리지 않습니다).
+- 아틀라스 manifest를 주면 페이지·스프라이트 좌표·기준점·`ow`/`oh`·`sha256`·`gutter`를 같이 고칩니다. 결과 manifest로
+  `pack --check`를 돌려 pass인지 확인하세요.
+- 기본은 `--quality 75`, `--alpha-quality 90`, `--method 6`, `--resample lanczos`(도트 그림은 `nearest`). `.png`는 `--convert-png`가 있을 때만 `.webp`로 바뀝니다.
+- `--json`의 `metrics`(`bytes_before`, `bytes_after`, `saved_pct`, `converted`, `skipped`)를 사용자에게 그대로 보고하세요.
+  `target_exceeded`는 `--target-mb`를 준 만큼 넘었다는 경고이고, `optimize_skipped`는 그림이 아니거나 움직이는 파일을 건너뛰었다는 참고입니다.
 
 ## 종료 코드
 

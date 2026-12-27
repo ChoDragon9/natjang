@@ -13,7 +13,7 @@ import tempfile
 from importlib import resources
 from pathlib import Path
 
-from . import __version__, anchor, atlas, inputs, limits, manifest, override, pack, pipeline, rects, report
+from . import __version__, anchor, atlas, inputs, limits, manifest, optimize, override, pack, pipeline, rects, report
 from .report import NatjangError
 
 
@@ -171,6 +171,7 @@ def build_parser() -> Parser:
     build.add_argument("--json", action="store_true")
 
     atlas.add_parsers(commands, Parser)
+    optimize.add_parsers(commands, Parser)
     guide = commands.add_parser("guide", allow_abbrev=False, help="에이전트용 사용 안내")
     guide.add_argument("--json", action="store_true")
     return parser
@@ -471,7 +472,14 @@ def human(payload: dict) -> str:
         state = item["status"]
         if "median" in item:  # compare: the values are the result
             state = f"기준 {item['still']}, " + " ".join(f"{k}={v}" for k, v in item["median"].items() if v is not None)
+        elif payload["command"] == "optimize" and "saved_pct" in item:
+            state = (f"x{item['scale']:g} {item['size'][0]}x{item['size'][1]} -> {item['new_size'][0]}x{item['new_size'][1]}, "
+                     f"{item['bytes_before']:,} -> {item['bytes_after']:,} B (-{item['saved_pct']}%)"
+                     + (" [원본 유지]" if item["kept_original"] else ""))
         lines.append(f"  {item['file']}: {state}" + (f" -> {where}" if (where := item.get("output") or item.get("keyed_png")) else ""))
+    if payload["command"] == "optimize" and (total := payload.get("metrics", {})).get("files"):
+        lines.append(f"  합계: {total['bytes_before']:,} -> {total['bytes_after']:,} B (-{total['saved_pct']}%), "
+                     f"파일 {total['files']}개, 변환 {total['converted']}개")
     for warning in payload["warnings"]:
         where = f"{warning['file']}: " if warning.get("file") else ""
         lines.append(f"  [{warning['level']}] {warning['code']}: {where}{warning['message']}"
@@ -503,7 +511,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "assemble":
             payload = run_assemble(args.parts_json, args.out, args.force)
         else:
-            payload = atlas.run(args) if args.command in ("pack", "preview", "compare") else run(args)
+            payload = atlas.run(args) if args.command in ("pack", "preview", "compare", "optimize") else run(args)
     except (NatjangError, OSError, MemoryError) as error:
         if not isinstance(error, NatjangError):
             error = NatjangError("io_error", f"{type(error).__name__}: {error}", "경로와 권한을 확인하세요.")

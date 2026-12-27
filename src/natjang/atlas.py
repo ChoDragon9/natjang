@@ -154,6 +154,9 @@ def run(args) -> dict:
     if args.command == "preview":
         from . import atlas_preview
         return atlas_preview.run(args)
+    if args.command == "optimize":
+        from . import optimize
+        return optimize.run(args)
     if args.check:
         if args.inputs or args.out or args.manifest or args.rename_map or args.group_page:
             args.usage_error("--check 는 입력, --out, --manifest, --rename-map, --group-page 와 같이 쓰지 않습니다")
