@@ -101,6 +101,9 @@ natjang compare atlas/atlas.json --out qa/c.png --json    # 1프레임 그림과
   그 자리의 별을 점수와 무관하게 지웁니다. 별이 없는 파일에 주면 드물게 어두운 자국이 생깁니다.
 - `value.known_from`이 `outline_search`인 `gemini_mark`·`gemini_mark_removed`는 별이 원래 자리에서 `moved_by`만큼 옮겨진 곳에
   있다는 뜻입니다. 지웠어도 strip.png에서 그 자리를 확인하세요.
+- `known_from`이 `other_frames`면 같은 시트의 다른 프레임과 비교해 찾은 별 조각입니다. `against_frames`의 `strength`는 별 하나를
+  1로 본 진하기, `visible_px`는 그림에 걸친 화소 수입니다. `moved_by`는 원래 자리에서 옮겨진 거리입니다. 아주 작은 조각도 있으니
+  `box`를 확대해 보여 주세요. 제미나이 출력이라고 사용자가 말했을 때만 `--trust-mark-spot`으로 지웁니다.
 - 색까지 봐서 찾은 `mark_possible`(밝은 바탕의 별)은 `next_action`의 `--mark-at` 값을 씁니다. 먼저 그 자리를 확대해
   사용자에게 별인지 확인받으세요.
 - `value.known_from`이 `resized_spot`이면 큰 출력을 줄인 그림의 별입니다. 제미나이 출력을 줄인 것이라고 사용자가 말했을 때만

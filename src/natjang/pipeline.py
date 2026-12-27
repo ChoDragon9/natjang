@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
-from . import anchor, chroma, inputs, limits, manifest, override, pack, preview, qa, record, rects, segment, watermark
+from . import anchor, chroma, inputs, limits, manifest, override, pack, preview, qa, record, rects, segment, siblings, watermark
 from .report import NatjangError, finding, status_of
 
 DIRECTIONS_8 = ["S", "SW", "W", "NW", "N", "NE", "E", "SE"]
@@ -278,6 +278,75 @@ def _too_dark_to_be(rgba: np.ndarray, mark: watermark.Mark) -> bool:
 
 def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, source_format: str,
                keying: chroma.Keying | None = None, noted: record.Record | None = None, trust: bool = False,
+               at: tuple[int, int, int] | None = None, untouched_format: bool = False,
+               frames: bool = False, grid: tuple[int, int] | None = None):
+    """The star read from the picture alone, checked against the sheet's other frames where there are any
+    (frames): they show scraps of a star that nothing else does. Returns what _listed_mark returns."""
+    result = _lone_mark(rgba, background, remove, source_format, keying, noted, trust, at, untouched_format)
+    if not frames or noted is not None or (rgba.shape[1], rgba.shape[0]) not in watermark.MEASURED_SPOTS:
+        return result
+    cut, info, mask, findings, restored = result
+    if grid is None:
+        drawn = segment.art_mask(cut.rgba)
+        grid = segment.detect_grid(drawn if mask is None else drawn & ~mask)
+    key = background.key if background.kind in chroma.KEYS else None
+    # on what is left after the removals above: a star already taken off is not found again
+    found = siblings.find(restored, *grid, key)
+    if found is None:
+        return result
+    star, match = found
+    earlier = _boxes(info.get("also_removed")) if info else []
+    if info and info.get("removed"):
+        earlier.insert(0, info["box"])
+    pointed = at is not None and _points_at(at, star, restored, key)
+    if not (trust or pointed):
+        if any(f["code"] == "gemini_mark" and isinstance(f.get("value"), dict)
+               and _same_star(f["value"]["box"], star.box) for f in findings):
+            return result
+        seen = _frame_mark(restored, background, star, match, key, False, source_format, keying)
+        if earlier and not info.get("removed"):
+            seen[1]["also_removed"] = earlier
+        info = info if info and info.get("removed") else seen[1]
+        return cut, info, seen[2] if mask is None else mask, findings + seen[3], restored
+    taken = _frame_mark(restored, background, star, match, key, True, source_format, keying)
+    if pointed:
+        taken[1]["known_from"] = "given_position"
+    # what was said about the empty spot, or this very star, is answered by the find
+    answered = {"mark_spot_empty", "mark_at_empty"} if pointed else {"mark_spot_empty"}
+    said = [f for f in findings if f["code"] not in answered and not (
+        f["code"] in ("gemini_mark", "mark_possible", "mark_uncertain") and isinstance(f.get("value"), dict)
+        and "box" in f["value"] and _same_star(f["value"]["box"], star.box))]
+    if info and info.get("removed"):  # that star stays the one named; this one came off as well
+        taken = (taken[0], {**info, "also_removed": earlier[1:] + [star.box]}, *taken[2:])
+    elif earlier:
+        taken[1]["also_removed"] = earlier
+    if info and _same_star(info["box"], star.box):
+        mask = None  # it was marked as a star left in place
+    return taken[0], taken[1], mask, said + taken[3], taken[4]
+
+
+def _boxes(value) -> list[list[int]]:
+    """also_removed holds one box or several."""
+    return [] if not value else list(value) if isinstance(value[0], (list, tuple)) else [value]
+
+
+def _points_at(at: tuple[int, int, int], star: watermark.Mark, rgba: np.ndarray, key: np.ndarray | None) -> bool:
+    """Whether the box the user gave touches the scrap of the star that shows on the art."""
+    x, y, side = at
+    scrap = watermark.footprint(star, rgba.shape[:2]) & watermark._art(rgba, key)
+    return bool(scrap[max(y, 0):y + side, max(x, 0):x + side].any())
+
+
+def _frame_mark(rgba: np.ndarray, background: chroma.Background, star: watermark.Mark, match: siblings.Match,
+                key: np.ndarray | None, remove: bool, source_format: str, keying: chroma.Keying | None):
+    """Report, or take off, a star found against the other frames (siblings.find). Same returns as _listed_mark."""
+    margin = watermark.MEASURED_SPOTS[rgba.shape[1], rgba.shape[0]]
+    by = [star.x - (rgba.shape[1] - margin - 48), star.y - (rgba.shape[0] - margin - 48)]
+    return _moved_mark(rgba, background, star, by, key, remove, source_format, keying, match)
+
+
+def _lone_mark(rgba: np.ndarray, background: chroma.Background, remove: bool, source_format: str,
+               keying: chroma.Keying | None = None, noted: record.Record | None = None, trust: bool = False,
                at: tuple[int, int, int] | None = None, untouched_format: bool = False):
     """The star at a listed spot, unless it was moved or cut off with its cell: then where it now is.
     Returns what _listed_mark returns."""
@@ -332,14 +401,16 @@ def _watermark(rgba: np.ndarray, background: chroma.Background, remove: bool, so
 
 
 def _moved_mark(rgba: np.ndarray, background: chroma.Background, mark: watermark.Mark, by: list[int],
-                key: np.ndarray | None, remove: bool, source_format: str, keying: chroma.Keying | None):
-    """Report, or take off, a star found by its outline (find_moved). Same returns as _listed_mark."""
+                key: np.ndarray | None, remove: bool, source_format: str, keying: chroma.Keying | None,
+                match: siblings.Match | None = None):
+    """Report, or take off, a star found by its outline (find_moved) or, with match, against the other
+    frames: those also show it to be one star, so no second is looked for. Same returns as _listed_mark."""
     mask = watermark.footprint(mark, rgba.shape[:2])
     restored, passes = rgba, 0
     if remove:
         restored, passes = watermark.unblend_art(rgba, mark, key), 1
         # an output made from an output carries two: take another only while one could be there
-        while passes < int(limits.MARK_PASSES.value):
+        while match is None and passes < int(limits.MARK_PASSES.value):
             if not (watermark.carries(restored, mark) and watermark.comes_off(restored, mark)):
                 break
             restored, passes = watermark.unblend_art(restored, mark, key), passes + 1
@@ -355,11 +426,17 @@ def _moved_mark(rgba: np.ndarray, background: chroma.Background, mark: watermark
     if remove:
         info["passes"], info["checked"] = passes, False
     where = f"원래 자리에서 가로 {by[0]}px, 세로 {by[1]}px 옮겨진 곳" if by != [0, 0] else "원래 자리(배경은 다시 칠해짐)"
+    said = "별 마크가"
+    if match is not None:
+        info["known_from"] = "other_frames"
+        info["against_frames"] = {"explained": round(match.explained, 3), "strength": round(match.gain, 2),
+                                  "visible_px": match.pixels}
+        said = f"다른 프레임과 비교하니 별 조각({match.pixels}화소)이"
     findings = [finding(
         "gemini_mark_removed" if remove else "gemini_mark",
-        f"별 마크가 {where}에 있어 거기서 지웠습니다. strip.png에서 그 자리를 확인하세요." if remove
-        else f"별 마크가 {where}에 보입니다. 그대로 두었습니다.",
-        value=info, limit=limits.MARK_MOVED_SHARE,
+        f"{said} {where}에 있어 거기서 지웠습니다. strip.png에서 그 자리를 확인하세요." if remove
+        else f"{said} {where}에 보입니다. 그대로 두었습니다.",
+        value=info, limit=limits.MARK_MOVED_SHARE if match is None else limits.MARK_FRAMES_SHARE,
         next_action="strip.png에서 그 자리를 확인하세요." if remove
         else "제미나이 출력이 맞으면 process --trust-mark-spot 으로 지웁니다.")]
     if remove and overlap:
@@ -654,7 +731,8 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         noted = None  # an edited or converted file: its record no longer describes these pixels
     cut, mark, mark_mask, mark_findings, restored = _watermark(
         loaded.rgba, background, options.remove_mark, loaded.info["format"], keying, noted, options.trust_mark_spot,
-        options.mark_at, loaded.info["format"] == "PNG" and not loaded.info["converted"])
+        options.mark_at, loaded.info["format"] == "PNG" and not loaded.info["converted"],
+        not (options.parts or options.single), options.grid)
     keyed = cut.rgba
     if options.key != "auto":
         findings += _key_asked(options.key, loaded.rgba, keyed)
@@ -682,7 +760,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     item["watermark"] = mark if detected_mark else None
     item["watermark_candidate"] = None if detected_mark else mark
     removed = [] if not detected_mark else ([mark["box"]] if mark["removed"] else []) \
-        + ([mark["also_removed"]] if "also_removed" in mark else [])
+        + _boxes(mark.get("also_removed"))
     item["watermark_removed"] = bool(removed)
     marks = [{"kind": "hole_removed", "box": hole["box"]} for hole in cut.removed]
     marks[:0] = [{"kind": "mark_removed", "box": box} for box in removed]
