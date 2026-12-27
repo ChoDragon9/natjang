@@ -309,6 +309,16 @@ def _unblends_clean(rgba: np.ndarray, mark: Mark) -> bool:
     return carries(rgba, mark) and abs(colour_score(unblend(rgba, mark), mark)) <= limits.MARK_LEFT.value
 
 
+def _leaves_no_star(out: np.ndarray, mark: Mark) -> bool:
+    """Whether taking the star off left nothing star-like behind. On white cloth or cream art the
+    colour match has a floor of its own (folds and shading follow the star's shape: 0.30~0.46 on the
+    other frames of a sheet, S78), so the absolute colour residual says nothing there. The outline step
+    left over the model's does: about 0 after a clean removal, about 1 with one star still there."""
+    if abs(colour_score(out, mark)) <= limits.MARK_LEFT.value:
+        return True
+    return limits.MARK_MOVED_DUG.value <= strength(out, mark) <= limits.MARK_RESIZED_LEFT.value
+
+
 def _steps(plane: np.ndarray) -> np.ndarray:
     return np.hypot(ndimage.sobel(plane, 0), ndimage.sobel(plane, 1)).astype(np.float32)
 
@@ -527,7 +537,9 @@ def find_moved(rgba: np.ndarray, key: np.ndarray | None) -> Mark | None:
     Template matching fails here: the figure's own outlines outweigh the star. A white overlay has a
     property the art lacks. At each pixel of its outline, every colour steps up by the outline's alpha
     step times that colour's distance from white. The score is the share of outline pixels on art
-    where all colours do so, less the share doing the opposite."""
+    where all colours do so, less the share doing the opposite. Where that share is too small to read
+    (two stars stacked on one place step by about twice the band it takes), the star's shape is looked
+    for by its colours instead (_moved_by_colour)."""
     height, width = rgba.shape[:2]
     margin = MEASURED_SPOTS.get((width, height))
     if margin is None:
@@ -539,7 +551,7 @@ def find_moved(rgba: np.ndarray, key: np.ndarray | None) -> Mark | None:
     y, x = np.unravel_index(int(np.argmax(share)), share.shape)
     best = float(share[y, x])
     if best < limits.MARK_MOVED_SHARE.value:
-        return None
+        return _moved_by_colour(rgba, x0, y0, reach)
     others = share.copy()
     others[max(y - 6, 0):y + 7, max(x - 6, 0):x + 7] = -1.0
     most = limits.MARK_MOVED_RATIO if best >= limits.MARK_MOVED_WEAK.value else limits.MARK_MOVED_WEAK_RATIO
@@ -558,6 +570,30 @@ def find_moved(rgba: np.ndarray, key: np.ndarray | None) -> Mark | None:
     dug, _ = _outline_share(unblend_art(rgba, mark, key), key, mark.x, mark.y, 0)
     if float(dug[0, 0]) < limits.MARK_MOVED_DUG.value:
         return None
+    return mark
+
+
+def _moved_by_colour(rgba: np.ndarray, x0: int, y0: int, reach: int) -> Mark | None:
+    """A star a few pixels off its measured spot whose outline step find_moved cannot read: two stars
+    stacked on one place step by about twice the 0.5~1.6 band it takes, and the share fell to 0.115 on
+    a 1152x864 sheet where the other five of its batch, one star each, read 0.29~0.71 (S78). The star's
+    shape still shows once the colours are weighted (S66). Taken only where the measured spot itself
+    shows no outline to lift, the shape scores like a star (the snap score), a star's outline is there
+    to lift, and taking it off leaves none behind."""
+    spot = Mark(x0, y0, 48, "v2", 0.0, True)
+    if comes_off(rgba, spot):
+        return None  # a star that shows at the measured spot goes the usual way
+    near = _colour_near(rgba, "v2", 48, x0, y0, reach)
+    if near is None:
+        return None
+    mark = fit(rgba, near)
+    mark.score = colour_score(rgba, mark)
+    if mark.score < limits.MARK_SNAP.value or not carries(rgba, mark) or not comes_off(rgba, mark):
+        return None
+    out, _ = remove_trusted(rgba, mark)
+    if not _leaves_no_star(out, mark):
+        return None
+    mark.expected_position = False
     return mark
 
 
