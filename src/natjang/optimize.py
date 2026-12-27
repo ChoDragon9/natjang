@@ -13,6 +13,7 @@ import argparse
 import copy
 import hashlib
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -151,17 +152,31 @@ def _resize(rgba: np.ndarray, width: int, height: int, resample: str) -> np.ndar
     return out
 
 
-def _encode(rgba: np.ndarray, suffix: str, args) -> bytes:
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _palette_png(blob: bytes) -> bool:
+    """A PNG whose pixels are palette indices (IHDR colour type 3): flat colour art."""
+    return len(blob) > 25 and blob[:8] == PNG_SIGNATURE and blob[12:16] == b"IHDR" and blob[25] == 3
+
+
+def _lossless_webp(palette: bool, scale: float, args) -> bool:
+    """Palette art keeps a few flat colours, and lossless WebP writes those smaller than quality 85
+    does (and exact). A filter that blends colours (lanczos) leaves the palette; there lossy wins."""
+    return bool(palette and (scale >= 1.0 or args.resample == "nearest"))
+
+
+def _encode(rgba: np.ndarray, suffix: str, args, lossless: bool = False) -> bytes:
     """WebP at quality 85 (or PNG). An all-opaque picture drops its alpha channel."""
     page = rgba if not (rgba[..., 3] == 255).all() else np.ascontiguousarray(rgba[..., :3])
     return atlas.encode(page, suffix, quality=args.quality, alpha_quality=args.alpha_quality,
-                        method=args.method, lossless=False)
+                        method=args.method, lossless=lossless and suffix == ".webp")
 
 
 def _new_size(width: int, height: int, scale: float) -> tuple[int, int]:
     if scale >= 1.0:
         return width, height
-    return max(1, round(width * scale)), max(1, round(height * scale))
+    return max(1, _half_up(width * scale)), max(1, _half_up(height * scale))
 
 
 def _pct(before: int, after: int) -> float:
@@ -169,11 +184,11 @@ def _pct(before: int, after: int) -> float:
 
 
 def _item(name: str, out_path: Path, size, new_size, scale: float, args, before: int, after: int,
-          converted: bool, kept: bool = False, sprites: int | None = None) -> dict:
+          converted: bool, kept: bool = False, sprites: int | None = None, lossless: bool = False) -> dict:
     entry = {"file": name, "output": str(out_path), "status": "pass", "size": list(size), "new_size": list(new_size),
              "scale": round(scale, 4), "resample": args.resample if scale < 1 else None,
              "format": out_path.suffix.lower().lstrip("."), "converted": converted, "kept_original": kept,
-             "bytes_before": before, "bytes_after": after, "saved_bytes": before - after,
+             "lossless": bool(lossless), "bytes_before": before, "bytes_after": after, "saved_bytes": before - after,
              "saved_pct": _pct(before, after)}
     if sprites is not None:
         entry["sprites"] = sprites
@@ -182,13 +197,20 @@ def _item(name: str, out_path: Path, size, new_size, scale: float, args, before:
 
 # ---------------------------------------------------------------- atlas manifest
 
+def _half_up(value: float) -> int:
+    """Nearest pixel, halves up. Python's round() sends halves to the even pixel, so for a 0.5 scale
+    one edge of a 2 px gutter can round down and the next edge up onto the same column: the gutter
+    closes. Rounding halves the same way everywhere keeps floor(gutter x scale) pixels between boxes."""
+    return int(math.floor(value + 0.5))
+
+
 def _scaled_rect(x: int, y: int, w: int, h: int, sx: float, sy: float) -> list[int]:
-    x0, y0 = round(x * sx), round(y * sy)
-    x1, y1 = round((x + w) * sx), round((y + h) * sy)
+    x0, y0 = _half_up(x * sx), _half_up(y * sy)
+    x1, y1 = _half_up((x + w) * sx), _half_up((y + h) * sy)
     return [x0, y0, max(1, x1 - x0), max(1, y1 - y0)]
 
 
-def _rewrite_manifest(data: dict, scales: list[float], page_sizes: list[tuple[int, int]],
+def _rewrite_manifest(data: dict, page_sizes: list[tuple[int, int]],
                       page_files: list[str], page_hashes: list[str]) -> dict:
     """The manifest rewritten for the scaled pages: rectangles, anchors, cells, regions, baselines."""
     out = copy.deepcopy(data)
@@ -205,8 +227,8 @@ def _rewrite_manifest(data: dict, scales: list[float], page_sizes: list[tuple[in
         if (new_w, new_h) == (old_w, old_h):
             continue
         x0, y0, w, h = _scaled_rect(old["x"], old["y"], old["w"], old["h"], sx, sy)
-        ox, oy = round(old["ox"] * sx), round(old["oy"] * sy)
-        ow, oh = max(1, round(old["ow"] * sx)), max(1, round(old["oh"] * sy))
+        ox, oy = _half_up(old["ox"] * sx), _half_up(old["oy"] * sy)
+        ow, oh = max(1, _half_up(old["ow"] * sx)), max(1, _half_up(old["oh"] * sy))
         # the anchor is kept where it sits inside the cell: cell origin + anchor scales as a point
         ax = round((old["ox"] + old["ax"]) * sx, 2) - ox
         by = round((old["oy"] + old["by"]) * sy, 2) - oy
@@ -216,12 +238,14 @@ def _rewrite_manifest(data: dict, scales: list[float], page_sizes: list[tuple[in
     for animation in out["animations"].values():
         first = out["sprites"][animation["frames"][0]]
         animation["baseline"] = round(first["oy"] + first["by"], 2)
-    out["gutter"] = int(data["gutter"] * min(scales)) if scales else data["gutter"]
+    # the spacing that is really left is floor(gutter x the scale the page was actually resized by)
+    effective = [min(page_sizes[i][0] / data["atlases"][i]["size"][0], page_sizes[i][1] / data["atlases"][i]["size"][1])
+                 for i in range(len(page_sizes))]
+    out["gutter"] = int(data["gutter"] * min(effective)) if effective else data["gutter"]
     return out
 
 
-def _run_atlas(args, out: Path, findings: list[dict]) -> dict:
-    path = Path(args.input)
+def _run_atlas(args, out: Path, findings: list[dict], path: Path) -> dict:
     data = atlas.read_manifest(path)
     broken = atlas.structure(data)
     if broken:
@@ -251,7 +275,8 @@ def _run_atlas(args, out: Path, findings: list[dict]) -> dict:
                 x, y, w, h = _scaled_rect(s["x"], s["y"], s["w"], s["h"], sx, sy)
                 keep[y:y + h, x:x + w] = True
             resized = np.where(keep[..., None], resized, 0).astype(np.uint8)
-        blob_new = _encode(resized, out_suffix, args)
+        lossless = out_suffix == ".webp" and _lossless_webp(_palette_png(blob), scale, args)
+        blob_new = _encode(resized, out_suffix, args, lossless)
         kept = False
         if out_suffix == suffix and (new_w, new_h) == (old_w, old_h) and len(blob_new) >= len(blob):
             blob_new, kept = blob, True  # nothing gained: keep the original bytes
@@ -260,8 +285,9 @@ def _run_atlas(args, out: Path, findings: list[dict]) -> dict:
         page_files.append(out_name)
         page_hashes.append(hashlib.sha256(blob_new).hexdigest())
         items.append(_item(page_path.name, out / out_name, (old_w, old_h), (new_w, new_h), scale, args,
-                           len(blob), len(blob_new), converted=out_suffix != suffix, kept=kept, sprites=len(by_page[i])))
-    rewritten = _rewrite_manifest(data, scales, page_sizes, page_files, page_hashes)
+                           len(blob), len(blob_new), converted=out_suffix != suffix, kept=kept, sprites=len(by_page[i]),
+                           lossless=lossless and not kept))
+    rewritten = _rewrite_manifest(data, page_sizes, page_files, page_hashes)
     targets[out / path.name] = json.dumps(rewritten, ensure_ascii=False, indent=2).encode()
     return {"items": items, "findings": findings, "targets": targets, "skipped": [], "manifest": out / path.name,
             "protected": {path.resolve()} | {p.resolve() for p, _, _ in pages}}
@@ -292,13 +318,15 @@ def _run_pictures(args, out: Path, findings: list[dict]) -> dict:
         out_suffix = ".webp" if suffix == ".png" and args.convert_png else suffix
         out_name = Path(source.name).stem + out_suffix
         resized = _resize(rgba, new_w, new_h, args.resample)
-        blob_new = _encode(resized, out_suffix, args)
+        lossless = out_suffix == ".webp" and _lossless_webp(_palette_png(source.data), scale, args)
+        blob_new = _encode(resized, out_suffix, args, lossless)
         kept = False
         if out_suffix == suffix and (new_w, new_h) == (old_w, old_h) and len(blob_new) >= loaded.bytes_before:
             blob_new, kept = source.data, True
         targets[out / out_name] = blob_new
         items.append(_item(source.name, out / out_name, (old_w, old_h), (new_w, new_h), scale, args,
-                           loaded.bytes_before, len(blob_new), converted=out_suffix != suffix, kept=kept))
+                           loaded.bytes_before, len(blob_new), converted=out_suffix != suffix, kept=kept,
+                           lossless=lossless and not kept))
     if skipped:
         findings.append(finding(
             "optimize_skipped", f"그림이 아니거나 움직이는 그림이라 건너뛴 파일 {len(skipped)}개: "
@@ -310,13 +338,55 @@ def _run_pictures(args, out: Path, findings: list[dict]) -> dict:
 
 # ---------------------------------------------------------------- command
 
+def _reads_atlas(path: Path) -> bool:
+    """Whether a JSON file is a natjang atlas manifest (``pack``)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and data.get("generator") == manifest.GENERATOR and data.get("kind") == "atlas"
+
+
+def _page_atlas(page: Path) -> Path | None:
+    """The atlas manifest beside a picture that lists it as a page: shrinking that picture alone would
+    leave the manifest's coordinates and sha256 wrong."""
+    if page.suffix.lower() not in (".png", ".webp"):
+        return None
+    for candidate in sorted(page.parent.glob("*.json")):
+        if not _reads_atlas(candidate):
+            continue
+        try:
+            listed = json.loads(candidate.read_text(encoding="utf-8-sig")).get("atlases")
+        except (OSError, ValueError, RecursionError):
+            continue
+        if isinstance(listed, list) and any(isinstance(a, dict) and a.get("file") == page.name for a in listed):
+            return candidate
+    return None
+
+
 def run(args) -> dict:
     out = Path(args.out)
     if out.exists() and not out.is_dir():
         args.usage_error("--out 은 폴더여야 합니다")
     source = Path(args.input)
-    is_atlas = source.is_file() and source.suffix.lower() == ".json"
-    result = _run_atlas(args, out, []) if is_atlas else _run_pictures(args, out, [])
+    atlases = sorted(p for p in (source.glob("*.json") if source.is_dir() else [source])
+                     if p.suffix.lower() == ".json" and p.is_file() and _reads_atlas(p))
+    if len(atlases) > 1:
+        raise NatjangError("several_atlases", f"{source.name}: natjang 아틀라스가 {len(atlases)}개 있습니다: "
+                           + ", ".join(p.name for p in atlases[:6]) + (" 외" if len(atlases) > 6 else ""),
+                           "좌표를 함께 고칠 아틀라스 .json 하나를 지정하세요.")
+    if not atlases and source.is_file():
+        listed_by = _page_atlas(source)
+        if listed_by is not None:
+            raise NatjangError("atlas_page", f"{source.name} 은 아틀라스 manifest {listed_by.name} 에 적힌 페이지입니다. "
+                               "이 그림만 줄이면 manifest의 좌표와 내용이 맞지 않습니다.",
+                               f"natjang optimize {listed_by} --out ... 로 manifest를 주세요.")
+    if atlases:
+        result = _run_atlas(args, out, [], atlases[0])
+    elif source.is_file() and source.suffix.lower() == ".json":
+        result = _run_atlas(args, out, [], source)
+    else:
+        result = _run_pictures(args, out, [])
     findings: list[dict] = result["findings"]
     targets: dict[Path, bytes] = result["targets"]
     items = result["items"]
@@ -327,10 +397,16 @@ def run(args) -> dict:
     atlas.write_files(targets, protected, args.force)
     before = sum(i["bytes_before"] for i in items)
     after = sum(i["bytes_after"] for i in items)
+    grew = [i for i in items if i["bytes_after"] > i["bytes_before"]]
+    findings += [finding("optimize_grew", f"{i['file']}: 결과가 원본보다 {i['bytes_after'] - i['bytes_before']:,}바이트 큽니다 "
+                         f"({i['bytes_before']:,} → {i['bytes_after']:,} B).", value=i["bytes_after"] - i["bytes_before"], file=i["file"],
+                         next_action="원본을 그대로 두거나 --quality 를 낮춰 보세요. 팔레트 PNG 도트 그림은 무손실 WebP가 더 작습니다.")
+               for i in grew]
     metrics = {"files": len(items), "bytes_before": before, "bytes_after": after,
                "saved_bytes": before - after, "saved_pct": _pct(before, after),
                "resized": sum(1 for i in items if i["scale"] < 1), "converted": sum(1 for i in items if i["converted"]),
-               "kept_original": sum(1 for i in items if i["kept_original"]), "skipped": len(result["skipped"])}
+               "kept_original": sum(1 for i in items if i["kept_original"]), "lossless": sum(1 for i in items if i["lossless"]),
+               "grew": len(grew), "skipped": len(result["skipped"])}
     if args.target_mb is not None:
         limit = Limit(int(args.target_mb * 1024 * 1024), "requirement", "--target-mb (사용자 지정)")
         metrics.update(target_mb=args.target_mb, within_target=after <= limit.value)

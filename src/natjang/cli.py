@@ -473,12 +473,16 @@ def human(payload: dict) -> str:
         if "median" in item:  # compare: the values are the result
             state = f"기준 {item['still']}, " + " ".join(f"{k}={v}" for k, v in item["median"].items() if v is not None)
         elif payload["command"] == "optimize" and "saved_pct" in item:
+            pct = item["saved_pct"]
+            change = f"-{pct}%" if pct >= 0 else f"+{-pct}%"  # grew: say how much, never "--"
             state = (f"x{item['scale']:g} {item['size'][0]}x{item['size'][1]} -> {item['new_size'][0]}x{item['new_size'][1]}, "
-                     f"{item['bytes_before']:,} -> {item['bytes_after']:,} B (-{item['saved_pct']}%)"
-                     + (" [원본 유지]" if item["kept_original"] else ""))
+                     f"{item['bytes_before']:,} -> {item['bytes_after']:,} B ({change})"
+                     + (" [원본 유지]" if item["kept_original"] else "")
+                     + (" [무손실 WebP]" if item.get("lossless") else ""))
         lines.append(f"  {item['file']}: {state}" + (f" -> {where}" if (where := item.get("output") or item.get("keyed_png")) else ""))
     if payload["command"] == "optimize" and (total := payload.get("metrics", {})).get("files"):
-        lines.append(f"  합계: {total['bytes_before']:,} -> {total['bytes_after']:,} B (-{total['saved_pct']}%), "
+        pct = total["saved_pct"]
+        lines.append(f"  합계: {total['bytes_before']:,} -> {total['bytes_after']:,} B ({'-' if pct >= 0 else '+'}{abs(pct)}%), "
                      f"파일 {total['files']}개, 변환 {total['converted']}개")
     for warning in payload["warnings"]:
         where = f"{warning['file']}: " if warning.get("file") else ""

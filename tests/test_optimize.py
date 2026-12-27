@@ -193,3 +193,98 @@ def test_a_broken_manifest_fails_before_writing_anything(cli):
     open("bad.json", "w", encoding="utf-8").write(json.dumps(data))
     code, payload = cli("optimize", "bad.json", "--out", "never", "--display-scale", "0.5")
     assert code == 4 and payload["warnings"][0]["code"] == "manifest_field" and not Path("never").exists()
+
+
+def test_a_half_scale_keeps_the_gutter_between_boxes(tmp_path, cli):
+    """Two boxes 2 px apart whose right edge (171.5) and next left edge (172.5) both fall on a .5 pixel
+    at x0.5: Python's round() sends both to 172 and the gutter closes; rounding halves up keeps it."""
+    page = np.zeros((40, 400, 4), np.uint8)
+    page[4:32, 331:343] = (200, 60, 60, 255)
+    page[4:32, 345:357] = (60, 60, 200, 255)
+    Image.fromarray(page, "RGBA").save(tmp_path / "page.png")
+    box = {"atlas": 0, "y": 4, "w": 12, "h": 28, "ow": 12, "oh": 28, "ox": 0, "oy": 0, "ax": 6, "by": 28}
+    data = {"generator": "natjang", "kind": "atlas", "schema": 1, "alpha": "straight", "gutter": 2,
+            "atlases": [{"file": "page.png", "size": [400, 40]}],
+            "sprites": {"a": {**box, "x": 331}, "b": {**box, "x": 345}}, "animations": {}}
+    (tmp_path / "hand.json").write_text(json.dumps(data), encoding="utf-8")
+
+    code, payload = cli("optimize", "hand.json", "--out", "half", "--display-scale", "0.5", "--resample", "nearest")
+    assert code == 0 and payload["items"][0]["new_size"] == [200, 20]
+    scaled = json.loads(open("half/hand.json", encoding="utf-8").read())
+    a, b = scaled["sprites"]["a"], scaled["sprites"]["b"]
+    assert scaled["gutter"] == 1 and a["x"] == 166 and b["x"] - (a["x"] + a["w"]) >= 1  # before: 172 - 172 = 0
+    code, checked = cli("pack", "--check", "half/hand.json")
+    assert code == 0 and checked["status"] == "pass"
+
+
+def _flat_palette(arr: np.ndarray, path) -> None:
+    Image.fromarray(arr, "RGBA").convert("P", palette=Image.ADAPTIVE, colors=4).save(path, optimize=True)
+
+
+def test_palette_png_is_written_as_exact_lossless_webp_smaller_than_the_png(cli, tmp_path):
+    (tmp_path / "pics").mkdir()
+    flat = np.zeros((128, 128, 4), np.uint8)
+    flat[10:118, 10:118] = (40, 90, 170, 255)
+    flat[30:70, 30:70] = (230, 180, 140, 255)
+    flat[80:110, 60:100] = (20, 120, 60, 255)
+    _flat_palette(flat, tmp_path / "pics/art.png")
+    ramp = np.dstack([np.arange(128)[None, :].repeat(128, 0), np.arange(128)[:, None].repeat(128, 1),
+                      np.full((128, 128), 30)]).astype(np.uint8)
+    Image.fromarray(ramp, "RGB").save(tmp_path / "pics/ramp.png")  # not palette: stays lossy
+
+    code, payload = cli("optimize", "pics", "--out", "conv", "--convert-png")
+    by = {item["file"]: item for item in payload["items"]}
+    art, photo = by["art.png"], by["ramp.png"]
+    assert code == 0 and payload["metrics"]["grew"] == 0
+    assert art["lossless"] and art["bytes_after"] < art["bytes_before"]  # lossy q85 was bigger than the PNG
+    assert not photo["lossless"] and payload["metrics"]["lossless"] == 1
+    was = np.array(Image.open(tmp_path / "pics/art.png").convert("RGBA"))
+    now = np.array(Image.open(tmp_path / "conv/art.webp").convert("RGBA"))
+    assert np.array_equal(was, now)  # pixel exact, transparent colour included
+
+    # nearest keeps flat colours (lossless); lanczos blends them (lossy is smaller there)
+    code, payload = cli("optimize", "pics", "--out", "near", "--display-scale", "0.5", "--convert-png", "--resample", "nearest")
+    assert {item["file"]: item["lossless"] for item in payload["items"]}["art.png"] is True
+    code, payload = cli("optimize", "pics", "--out", "blend", "--display-scale", "0.5", "--convert-png")
+    assert {item["file"]: item["lossless"] for item in payload["items"]}["art.png"] is False
+
+
+def test_an_output_bigger_than_its_input_warns_and_is_not_printed_as_double_minus(cli, tmp_path, capsys):
+    (tmp_path / "pics").mkdir()
+    tiny = np.zeros((16, 16, 4), np.uint8)
+    tiny[1:-1, 1:-1] = (200, 50, 50, 255)
+    Image.fromarray(tiny, "RGBA").save(tmp_path / "pics/tiny.png")
+    code, payload = cli("optimize", "pics", "--out", "conv", "--convert-png")
+    item = payload["items"][0]
+    assert code == 3 and payload["status"] == "warn" and item["bytes_after"] > item["bytes_before"]
+    assert payload["warnings"][0]["code"] == "optimize_grew" and payload["warnings"][0]["file"] == "tiny.png"
+    assert payload["warnings"][0]["value"] == item["bytes_after"] - item["bytes_before"] and payload["metrics"]["grew"] == 1
+
+    capsys.readouterr()
+    assert main(["optimize", "pics", "--out", "conv", "--convert-png", "--force"]) == 3
+    text = capsys.readouterr().out
+    assert f"(+{-item['saved_pct']}%)" in text and "(--" not in text
+
+
+def test_an_atlas_folder_goes_through_its_manifest_and_a_page_needs_it(cli, tmp_path):
+    make_atlas(cli)
+    (tmp_path / "packed").mkdir()
+    for name in ("atlas.json", "atlas.webp"):
+        (tmp_path / name).rename(tmp_path / "packed" / name)
+    code, payload = cli("optimize", "packed", "--out", "small", "--display-scale", "0.5")
+    assert code == 0 and payload["items"][0]["file"] == "atlas.webp" and (tmp_path / "small/atlas.json").is_file()
+    code, checked = cli("pack", "--check", "small/atlas.json")
+    assert code == 0 and checked["status"] == "pass"  # before: the page was resized alone, manifest untouched
+    code, payload = cli("optimize", "packed/atlas.webp", "--out", "x")
+    assert code == 1 and payload["warnings"][0]["code"] == "atlas_page" and not (tmp_path / "x").exists()
+
+
+def test_a_folder_with_several_atlases_asks_for_one(cli, tmp_path):
+    make_atlas(cli, name="one")
+    make_atlas(cli, name="two")
+    (tmp_path / "both").mkdir()
+    for stem in ("one", "two"):
+        for ext in (".json", ".webp"):
+            (tmp_path / f"{stem}{ext}").rename(tmp_path / "both" / f"{stem}{ext}")
+    code, payload = cli("optimize", "both", "--out", "small", "--display-scale", "0.5")
+    assert code == 1 and payload["warnings"][0]["code"] == "several_atlases" and not (tmp_path / "small").exists()

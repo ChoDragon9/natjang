@@ -223,14 +223,23 @@ natjang optimize assets/ --out assets_opt --display-scale 0.5 --convert-png --js
   사용 오류입니다.
 - 기준 길이: 그림 폴더는 그림의 긴 변, 아틀라스는 스프라이트의 출력 칸(`ow`×`oh`)입니다. 아틀라스 한 페이지에 여러 스프라이트가
   있으면 페이지마다 하나의 배율을 쓰고, **가장 큰 배율이 이깁니다**(어느 것도 화면 크기보다 적은 화소를 받지 않게).
-- `--quality 85`, `--alpha-quality 90`, `--method 6`(기본). 알파가 모두 불투명한 그림은 RGB로(알파 채널 없이), 투명한 곳이 있는
-  그림은 RGBA로 WebP에 씁니다. `--convert-png`면 `.png`도 `.webp`로 바꿔 쓰고(이름과 manifest의 `file`이 `.webp`로 바뀝니다),
+- `--quality 85`, `--alpha-quality 90`, `--method 6`(기본). 알파가 모두 불투명한 그림은 RGB로(알파 채널 없이), 투명한 곳이 있는 그림은 RGBA로 WebP에 씁니다. `--convert-png`면 `.png`도 `.webp`로 바꿔 쓰고(이름과 manifest의 `file`이 `.webp`로 바뀝니다),
   없으면 `.png` 그대로 둡니다. `--resample lanczos`(기본) 또는 `nearest`(도트 그림).
-- 페이지를 줄일 때 리샘플이 여백으로 번진 화소는 지우고, manifest의 `gutter`는 `int(gutter×배율)`로 바꿉니다. 배율을 안 바꿨는데
-  다시 인코딩이 원본보다 작지 않으면 원본 바이트를 그대로 씁니다(`kept_original`).
-- 그림이 아닌 파일과 움직이는 그림은 건너뛰고 `optimize_skipped` 참고로 알립니다. `--target-mb M`을 주면 전체 출력이 M MB를
-  넘을 때 `target_exceeded`(경고)와 `metrics.within_target`을 함께 내고, `--json`에는 파일마다 `bytes_before`·`bytes_after`·
-  `saved_bytes`·`saved_pct`·`scale`·`size`·`new_size`·`format`·`converted`와 전체 `metrics`가 있습니다.
+- 팔레트 PNG(색 색인, IHDR 색 유형 3)는 색이 몇 가지뿐인 평면 그림이라, 배율 1.0이거나 `--resample nearest`로 색이 섞이지
+  않았으면 품질 85 손실 WebP 대신 **무손실 WebP**로 씁니다(`items[].lossless: true`, 화소 그대로·투명 화소 RGB까지). 그런 팔레트
+  PNG 11장(`atlas_01`…`atlas_14`)은 q85 손실 WebP로는 PNG보다 1~78% 컸지만 무손실에서는 9~18% 작아졌습니다. `--resample lanczos`는
+  색을 섞으므로 손실로 씁니다.
+- 페이지를 줄일 때 리샘플이 여백으로 번진 화소는 지우고, manifest의 `gutter`는 `floor(gutter×실제 배율)`로 바꿉니다. 좌표·칸 크기·ox/oy
+  반올림은 .5를 위로 올립니다(half up). 파이썬 `round()`는 .5를 짝수로 보내서 0.5배에서 2px 여백 양쪽 경계가 같은 화소로 붙었고
+  (`171×0.5=85.5→86`, `173×0.5=86.5→86`), 실전 아틀라스 5장 중 3장이 `pack --check` gutter_violation 106곳으로 실패했습니다. 배율을 안 바꿨는데
+  다시 인코딩이 원본보다 작지 않으면 원본 바이트를 그대로 씁니다(`kept_original`). 그래도 결과가 원본보다 커지면 파일마다
+  `optimize_grew`(경고, `value`=커진 바이트)와 `metrics.grew`로 알립니다(글자 출력은 커진 만큼을 `(+12.3%)`로 보여 줍니다).
+- 입력이 아틀라스 폴더면(폴더 안 natjang manifest가 하나) 그 manifest로 아틀라스처럼 처리하고, 둘 이상이면 `several_atlases`로
+  하나를 고르게 합니다. manifest에 적힌 페이지 그림 하나만 주면 `atlas_page`(오류)로 그 manifest를 주라고 알립니다 — 그림만 줄이면
+  좌표·sha256이 맞지 않습니다.
+- 그림이 아닌 파일과 움직이는 그림은 건너뛰고 `optimize_skipped` 참고로 알립니다. `--target-mb M`을 주면 전체 출력이 M MB를 넘을 때
+  `target_exceeded`(경고)와 `metrics.within_target`을 함께 내고, `--json`에는 파일마다 `bytes_before`·`bytes_after`·
+  `saved_bytes`·`saved_pct`·`scale`·`size`·`new_size`·`format`·`converted`·`lossless`와 전체 `metrics`(… `lossless`·`grew`)가 있습니다.
 - 확인하지 못한 것: 줄인 그림을 화면에서 눈으로 보지는 않았습니다(도트 그림은 `--resample nearest`, 특히 정수 배율이 안전합니다).
 
 ## 그 밖의 옵션

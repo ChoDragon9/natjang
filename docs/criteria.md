@@ -205,6 +205,14 @@
 | 97 | 잰 크기가 아닌 곳의 빈 자리 참고 | `--trust-mark-spot`이 잰 크기가 아닌 그림에서 할 수 있는 것은 `--remove-mark`와 같음. 별을 찾지 못했거나 점수가 0.60(snap) 미만이어 지우지 않았을 때만 `mark_spot_unknown`(참고, "따로 지우지 않았습니다")을 붙이고, 별을 찾아 지웠으면 붙이지 않음. 예전에는 지운 뒤에도 이 참고가 함께 붙어 같은 JSON이 지웠다고도 안 지웠다고도 말함. 새 문턱 없음 | 요구(보고가 한 일과 맞을 것) | 1280x720 배경의 별 있는 그림과 빈 그림, 흐려 약한 별이 남은 그림 | 구현 · test_field_014.py. 실전 PALDO012·013 배경 28장: 별을 지운 25장(mid 12·far 13)에서 참고가 사라지고, 빈 1장과 약해 남긴 2장(harbor mid)에는 그대로 붙음 |
 | 98 | `--frames-png` 폴더끼리의 화소 배율 | `process --frames-png`가 쓴 프레임 파일은 옆의 `<이름>.frames.json`이 출력 칸 `ow`×`oh`를 적어 둠. 두 프레임 파일(또는 폴더)을 비교할 때 이 출력 칸이 같으면 화소 배율이 같다고 보고 크기 값(`head_scale`, `height_ratio`, `width_ratio`)을 냄. 칸에 맞춰 잘라 낸 파일 크기(1px 이상 다름)만 보던 예전에는 값이 비고 `compare_size_skipped`가 붙었음. 새 문턱 없음 | 요구(natjang이 적어 둔 칸 기록을 쓸 것) | 출력 칸이 같은 두 frames 폴더, 다른 폴더의 프레임 파일을 `--still`로, frames.json이 없는 파일들 | 구현 · test_compare.py. 실전 PALDO014·015 work/walk frames 폴더 12장끼리: 예전 값이 비던 9/12장이 채워지고, work 대비 walk 키 비율 1.045가 `--same-scale`을 준 값과 같음 |
 
+### 0.16.0에서 더한 것 (2026-12-27, 《팔도 농장일기》 팔레트 아틀라스 PNG 11장과 실전 아틀라스 5장 · 《12번째 기사》 자산 폴더를 확인한 뒤)
+
+| # | 검사 | 기준과 결과 | 등급 | 일부러 틀린 예 | 구현 상태 |
+|---|---|---|---|---|---|
+| 99 | 아틀라스를 줄일 때 좌표 반올림과 `gutter` | 좌표·`ox`/`oy`·`ow`/`oh`·페이지 크기 반올림은 .5를 위로 올림(half up). `gutter`는 `floor(gutter×실제 배율)`(페이지의 실제 가로·세로 배율 중 작은 것). 파이썬 `round()`(짝수 반올림)로는 0.5배에서 2px 여백 양쪽 경계가 같은 화소로 붙어(`171×0.5=85.5→86`, `173×0.5=86.5→86`) `pack --check`가 gutter_violation으로 실패했음. 실측 [S80]: 실전 아틀라스 5장(1432×1294·1863×865·1615×1020·1366×1182·1723×893, gutter 2) × 배율 0.9~0.3 중 0.5배에서 3장이 106·27·2곳(135곳) 위반 → 수정 후 모두 pass, 최소 간격=주장한 gutter | 요구(같은 반올림으로 간격이 유지될 것) | 0.5px 경계에 걸린 두 상자, 0.5배로 줄인 팩 아틀라스 | 구현 · test_a_half_scale_keeps_the_gutter_between_boxes. 실전 5장 × 0.5·0.6·0.75·0.9·0.3 모두 `pack --check` pass |
+| 100 | 팔레트 PNG의 WebP 인코딩과 커진 결과 경고 | 팔레트 PNG(IHDR 색 유형 3)는 배율 1.0이거나 `--resample nearest`(색이 섞이지 않음)면 무손실 WebP(`exact`)로 씀 → `items[].lossless: true`, 화소 그대로. 그 밖(팔레트 아님·lanczos로 색이 섞임)은 q85 손실. 그래도 출력이 원본보다 크면 파일마다 `optimize_grew`(경고, `value`=커진 바이트, `metrics.grew`), 글자 출력은 커진 만큼을 `(+12.3%)`로 표시(예전에는 `--12.3%`). 실측 [S80]: 팔레트 PNG 11장 407,947~847,716 B을 `--convert-png`로 바꾸면 q85는 1~78% 커졌고(합계 +4.5%) 무손실 WebP는 9~18% 작아짐(합계 -6.1%, 화소 차이 0) | 요구 | 팔레트 PNG 1장 + 16×16 RGBA PNG(97→106 B) | 구현 · test_palette_png_is_written_as_exact_lossless_webp_smaller_than_the_png, test_an_output_bigger_than_its_input_warns_and_is_not_printed_as_double_minus |
+| 101 | `optimize` 입력이 아틀라스 폴더·페이지 그림일 때 | 폴더 안에 natjang atlas manifest가 하나면 그 manifest로 아틀라스처럼 처리(좌표를 함께 고침), 둘 이상이면 `several_atlases`(오류), manifest에 적힌 페이지 그림 하나만 주면 `atlas_page`(오류, 그 manifest를 주라고 안내). 예전에는 페이지들을 낱장 그림으로 줄여 manifest를 안 고쳤음 — 실전 5장을 0.5배로 줄인 뒤 manifest와 어긋나 `pack --check` 불가 | 요구 | manifest 5개가 든 폴더, 아틀라스 페이지 1장 | 구현 · test_an_atlas_folder_goes_through_its_manifest_and_a_page_needs_it, test_a_folder_with_several_atlases_asks_for_one |
+
 ## 만들기 전에 직접 잰 것 (합성 도형)
 
 표의 [M번호]가 가리키는 값입니다.
@@ -301,3 +309,4 @@
 - S77 natjang 실측: 칸을 다시 맞춘 1152x864 시트 14장(별 있는 프레임 14개, 별 없는 프레임 154개, 저장소에 없음), 2026-12-27
 - S78 natjang 실측: PALDO015_v1 1152x864 시트 6장(별 6개, 이 중 1장은 두 번 겹침; 별 없는 칸 11개), 2026-12-27
 - S79 natjang 실측: PALDO012_v1·013_v1 배경 그림 28장(1280x720, 별 있는 것 27장·빈 것 1장, 저장소에 없음)과 PALDO014_v1·015_v1을 process --frames-png로 처리한 frames 폴더, 2026-12-27
+- S80 natjang 실측: 《팔도 농장일기》 팔레트 아틀라스 PNG 11장(`mini-apps/cog-garden/assets/atlas_01`…`atlas_14.png`, 407,947~847,716 B)와 natjang `pack` manifest가 있는 아틀라스 페이지 5장(`atlas_paldo_b9_player` 1432×1294·`farm` 1863×865, `tmp/paldo_015_deploy/atlas`의 `npc_a` 1615×1020·`npc_b` 1366×1182·`npc_c` 1723×893), 2026-12-27. 원본은 저장소 밖 작업 사본에서만 다룸

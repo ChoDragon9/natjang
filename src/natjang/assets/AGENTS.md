@@ -151,10 +151,13 @@ natjang optimize atlas/atlas.json --out small --max-display-px 80 --json   # 화
   (`{"default": 80, "파일.png" 또는 "스프라이트 이름": 96}`, CSS px) 중 하나. 표시 크기를 모르면 임의로 정하지 말고 사용자에게 묻고,
   세 옵션을 다 뺀 채라면 자르지 않고 WebP q85로만 다시 씁니다. `--display-scale`이 1을 넘으면 사용 오류입니다(올리지 않습니다).
 - 아틀라스 manifest를 주면 페이지·스프라이트 좌표·기준점·`ow`/`oh`·`sha256`·`gutter`를 같이 고칩니다. 결과 manifest로
-  `pack --check`를 돌려 pass인지 확인하세요.
+  `pack --check`를 돌려 pass인지 확인하세요. 아틀라스 폴더(manifest 하나)를 그대로 주면 그 manifest로 처리하고, 여럿이면
+  `several_atlases`, manifest에 적힌 페이지 그림 하나만 주면 `atlas_page` 오류가 납니다 — 그때는 manifest `.json`을 주세요.
 - 기본은 `--quality 85`, `--alpha-quality 90`, `--method 6`, `--resample lanczos`(도트 그림은 `nearest`). `.png`는 `--convert-png`가 있을 때만 `.webp`로 바뀝니다.
-- `--json`의 `metrics`(`bytes_before`, `bytes_after`, `saved_pct`, `converted`, `skipped`)를 사용자에게 그대로 보고하세요.
-  `target_exceeded`는 `--target-mb`를 준 만큼 넘었다는 경고이고, `optimize_skipped`는 그림이 아니거나 움직이는 파일을 건너뛰었다는 참고입니다.
+  팔레트 PNG(색 색인)는 배율 1.0이거나 `--resample nearest`면 무손실 WebP로 씁니다(`items[].lossless`, 화소 그대로, q85보다 작음).
+- `--json`의 `metrics`(`bytes_before`, `bytes_after`, `saved_pct`, `converted`, `lossless`, `grew`, `skipped`)를 사용자에게 그대로 보고하세요.
+  `target_exceeded`는 `--target-mb`를 준 만큼 넘었다는 경고, `optimize_grew`는 결과가 원본보다 커졌다는 경고(`value`=커진 바이트,
+  `metrics.grew`), `optimize_skipped`는 그림이 아니거나 움직이는 파일을 건너뛰었다는 참고입니다.
 
 ## 종료 코드
 
