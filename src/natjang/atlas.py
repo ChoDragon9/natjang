@@ -608,7 +608,7 @@ def _is_atlas(path: Path) -> bool:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data.get("generator") == manifest.GENERATOR and data.get("kind") == "atlas"
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         return False
 
 
@@ -740,7 +740,7 @@ def structure(data: dict) -> list[dict]:
         found.append(finding(code, f"{where}: {message}", level="fail", next_action="pack 으로 다시 만드세요."))
 
     atlases, sprites, animations = data.get("atlases"), data.get("sprites"), data.get("animations")
-    if not is_int(data.get("gutter")) or data["gutter"] < 0:
+    if not is_int(data.get("gutter")) or not 0 <= data["gutter"] < 2 ** 31:
         bad("gutter", "0 이상의 정수가 아닙니다")
     if not isinstance(atlases, list) or not atlases:
         bad("atlases", "목록이 없습니다")
@@ -760,7 +760,7 @@ def structure(data: dict) -> list[dict]:
         if not good:
             bad(f"atlases[{i}]", "file이나 size가 잘못됐습니다")
     for name, s in sprites.items():
-        if not isinstance(s, dict) or not all(is_int(s.get(k)) for k in SPRITE_INTS) \
+        if not isinstance(s, dict) or not all(is_int(s.get(k)) and abs(s[k]) < 2 ** 31 for k in SPRITE_INTS) \
                 or not is_number(s.get("ax")) or not is_number(s.get("by")):
             bad(name, "좌표나 기준점이 없거나 형식이 다릅니다")
             continue
@@ -788,7 +788,7 @@ def structure(data: dict) -> list[dict]:
             bad(name, f"없는 스프라이트를 가리킵니다: {missing[0]}", "animation_missing_sprite")
             continue
         first = sprites[a["frames"][0]]
-        if is_int(first.get("oy")) and is_number(first.get("by")) and abs(first["oy"] + first["by"] - a["baseline"]) > 0.01:
+        if isinstance(first, dict) and is_int(first.get("oy")) and is_number(first.get("by")) and abs(first["oy"] + first["by"] - a["baseline"]) > 0.01:
             bad(name, "baseline이 첫 프레임의 기준점(oy + by)과 다릅니다")
     return found
 

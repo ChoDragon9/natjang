@@ -64,6 +64,7 @@ def validate(manifest: dict, folder: Path) -> list[dict]:
     if not isinstance(sheets, list) or not sheets:
         bad("sheets가 비어 있습니다.")
         return findings
+    seen = set()
     for sheet in sheets:
         name = sheet.get("file")
         missing = [key for key in SHEET_KEYS if key not in sheet]
@@ -80,6 +81,9 @@ def validate(manifest: dict, folder: Path) -> list[dict]:
         if wrong:
             bad(f"값의 형식이 다르거나 비어 있습니다: {', '.join(wrong)}", str(name))
             continue
+        if name in seen:
+            bad("같은 시트를 적은 *.meta.json 이 둘 이상입니다.", name)
+        seen.add(name)
         path = folder / name
         if Path(name).name != name or not path.is_file():
             bad("시트 파일이 없습니다.", name)
@@ -88,7 +92,7 @@ def validate(manifest: dict, folder: Path) -> list[dict]:
             with Image.open(path) as image:
                 if list(image.size) != size:
                     bad(f"size가 실제 이미지 {list(image.size)}와 다릅니다.", name)
-        except OSError:
+        except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
             bad("시트 파일을 그림으로 읽지 못합니다.", name)
             continue
         if sheet["fps"] <= 0:
@@ -117,16 +121,19 @@ def validate(manifest: dict, folder: Path) -> list[dict]:
 
 
 def dropped(previous: Path, manifest: dict, folder: Path) -> list[dict]:
-    """A sheet the last manifest listed, whose picture is still there, and that this one leaves out."""
+    """A sheet an earlier manifest listed, whose picture is still there, and that this one leaves out.
+    The names are kept in ``manifest`` so that it is said again until the sheet is back or removed."""
     try:
         old = json.loads(previous.read_text(encoding="utf-8"))
         if old["generator"] != GENERATOR:
             return []
-        listed = {s["file"] for s in old["sheets"]}
+        listed = {s["file"] for s in old["sheets"]} | set(old.get("missing_meta", []))
         gone = sorted(n for n in listed - {str(s.get("file")) for s in manifest["sheets"]}
                       if Path(n).name == n and (folder / n).is_file())
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return []
+    if gone:
+        manifest["missing_meta"] = gone
     return [finding("manifest_sheet_dropped",
                     "전에 있던 시트가 manifest에서 빠졌습니다. 그 시트의 *.meta.json 이 없습니다.", file=name,
                     next_action="일부러 뺀 것이 아니면 그 시트를 process 로 다시 만드세요.") for name in gone]
@@ -141,7 +148,7 @@ def load_metas(folder: Path) -> list[dict]:
     for path in sorted(folder.glob("*.meta.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             data = {"file": path.name}
         metas.append(data if isinstance(data, dict) else {"file": path.name})
     return metas

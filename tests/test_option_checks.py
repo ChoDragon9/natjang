@@ -54,10 +54,11 @@ def test_anchor_x_that_is_used_or_not_given_is_quiet(run):
         assert "anchor_x_ignored" not in run(sheet(), "--grid", "4x4", *extra).codes, extra
 
 
-def test_parts_still_refuse_anchor_x(run):
+def test_parts_refuse_an_anchor_x_that_is_not_the_default(run):
     with pytest.raises(SystemExit) as stopped:
-        run(sheet(), "--parts", "--anchor-x", "head")
+        run(sheet(), "--parts", "--anchor-x", "feet")
     assert stopped.value.code == 2
+    assert run(sheet(), "--parts", "--anchor-x", "head").code != 2  # was taken before 0.8.2
 
 
 @pytest.mark.parametrize("where", ["100,100,48", "990,990,48", "4000,10,48"])
@@ -108,20 +109,6 @@ def test_a_bad_meta_fails_and_does_not_crash(run, capsys, change):
     assert main(["manifest", str(folder), "--json"]) == 4
     codes = {w["code"] for w in json.loads(capsys.readouterr().out)["warnings"]}
     assert "manifest_invalid" in codes and codes <= {"manifest_invalid", "manifest_sheet_dropped"}  # no "internal"
-
-
-def test_a_sheet_that_falls_out_of_the_manifest_is_said(run, capsys, tmp_path):
-    folder, path, meta = _built(run)
-    other = tmp_path / "other.png"
-    synth.save(sheet(), other)
-    assert main(["process", str(other), "--out-dir", str(folder), "--grid", "4x4", "--json"]) == 0
-    path.unlink()
-    capsys.readouterr()
-    assert main(["manifest", str(folder), "--json"]) == 3
-    warnings = json.loads(capsys.readouterr().out)["warnings"]
-    assert [(w["code"], w["file"]) for w in warnings] == [("manifest_sheet_dropped", meta["file"])]
-    capsys.readouterr()
-    assert main(["manifest", str(folder), "--json"]) == 0  # said once: the new list no longer has it
 
 
 def _packed(run, capsys, tmp_path):
@@ -214,3 +201,82 @@ def test_sheet_alignment_keeps_a_jump_that_spans_rows(run):
     assert abs(ground - air) <= 1
     ground, air = _feet(run, "sheet")
     assert ground - air > 15
+
+
+def test_wrong_key_is_said_with_a_patch_of_that_colour_in_a_corner(run):
+    image = sheet(synth.MAGENTA)
+    image.paste(synth.GREEN + (255,), (0, 0, 3, 3))
+    image.putpixel((image.width - 1, 0), (0, 0, 0, 0))
+    assert "key_mismatch" in run(image, "--grid", "4x4", "--key", "green").codes
+
+
+def test_cutting_a_window_inside_a_tile_is_not_a_wrong_key(run):
+    tile = Image.new("RGBA", (256, 256), (40, 60, 200, 255))
+    tile.paste(synth.GREEN + (255,), (78, 78, 178, 178))
+    assert "key_mismatch" not in run(tile, "--single", "--key", "green").codes
+
+
+def test_keyed_only_output_has_no_alignment_to_speak_of(run):
+    extra = ["--grid", "4x4", "--motion", "other", "--anchor-x", "head", "--keyed-png-only"]
+    assert "anchor_x_ignored" not in run(sheet(), *extra).codes
+
+
+def test_a_cut_edge_softened_by_one_row_still_warns(run):
+    cell = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    cell.paste((90, 60, 40, 255), (80, 120, 180, 255))
+    cell.paste((90, 60, 40, 90), (80, 255, 180, 256))
+    assert _edge(run, synth.sheet([[cell]], background=None)) == ["warn"]
+
+
+def _manifest(capsys, folder):
+    capsys.readouterr()
+    code = main(["manifest", str(folder), "--json"])
+    return code, {w["code"] for w in json.loads(capsys.readouterr().out)["warnings"]}
+
+
+def test_a_dropped_sheet_is_said_until_it_is_back_or_removed(run, capsys, tmp_path):
+    folder, path, meta = _built(run)
+    other = tmp_path / "other.png"
+    synth.save(sheet(), other)
+    assert main(["process", str(other), "--out-dir", str(folder), "--grid", "4x4", "--json"]) == 0
+    path.unlink()
+    assert _manifest(capsys, folder) == (3, {"manifest_sheet_dropped"})
+    assert _manifest(capsys, folder) == (3, {"manifest_sheet_dropped"})
+    (folder / meta["file"]).unlink()
+    assert _manifest(capsys, folder) == (0, set())
+
+
+def test_two_metas_for_one_sheet_fail(run, capsys):
+    folder, path, meta = _built(run)
+    (folder / "copy.meta.json").write_text(json.dumps(meta))
+    assert _manifest(capsys, folder)[0] == 4
+
+
+@pytest.mark.parametrize("spoil", [
+    lambda folder, path, meta: path.write_text("[" * 100000),
+    lambda folder, path, meta: (folder / meta["file"]).write_bytes(b"\x89PNG\r\n\x1a\n\x00"),
+    lambda folder, path, meta: path.write_text(json.dumps({**meta, "file": "\udcff.webp"})),
+    lambda folder, path, meta: (folder / "manifest.json").write_text("[" * 100000)])
+def test_broken_files_do_not_end_in_an_internal_error(run, capsys, spoil):
+    folder, path, meta = _built(run)
+    spoil(folder, path, meta)
+    capsys.readouterr()
+    main(["manifest", str(folder), "--json"])
+    codes = {w["code"] for w in json.loads(capsys.readouterr().out)["warnings"]}
+    assert "internal" not in codes
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: d["sprites"].update({next(iter(d["sprites"])): None}),
+    lambda d: next(iter(d["sprites"].values())).update(ow=10 ** 400),
+    lambda d: d.update(gutter=10 ** 400)])
+def test_a_broken_atlas_manifest_fails_cleanly(run, capsys, tmp_path, change):
+    atlas, listing = _packed(run, capsys, tmp_path)
+    data = json.loads(listing.read_text())
+    change(data)
+    name = next(iter(data["sprites"]))
+    data["animations"] = {"a": {"frames": [name], "fps": 10, "baseline": 0}}
+    listing.write_text(json.dumps(data))
+    code, codes = _check(capsys, listing)
+    assert code == 4 and "internal" not in codes
+    assert "internal" not in _preview(capsys, tmp_path, atlas, listing)[1]

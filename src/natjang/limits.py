@@ -107,6 +107,7 @@ MARK_PLAIN_PEAK_MAX = Limit(0.43, "measured", "a drawn white shape at half stren
 MARK_LARGE_PEAK_MIN = Limit(0.4, "measured", "the large second star's opacity: about 0.5 [S73]")
 MARK_LARGE_PEAK_MAX = Limit(0.6, "measured", "same [S73]")
 MARK_SCALED_RING_STEP = Limit(32, "provisional", "no source; the rim evening never moves a pixel further than this")
+MARK_AT_SIZE = Limit(1.3, "provisional", "no source; how much bigger than the box --mark-at gives a star may be")
 MARK_LARGE_LEFT = Limit(0.15, "measured", "outline share of a large star left behind: 0.15 or more on 33 left, 0.12 at most on 58 removed [S73]")
 MARK_RING_STEP = Limit(16, "provisional", "no source; only smooths the thin ring a removal leaves")
 MARK_RING_FLAT = Limit(8, "provisional", "no source; the ring is smoothed only where its neighbours are this even")

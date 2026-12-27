@@ -89,22 +89,32 @@ def _background(rgba: np.ndarray, option: str) -> chroma.Background:
 
 
 def _key_asked(asked: str, rgba: np.ndarray, keyed: np.ndarray) -> list[dict]:
-    """A --key that does not fit the backdrop cuts nothing, and every later check then judges the backdrop
-    as art: say the cause."""
+    """A --key that does not fit the backdrop leaves it in the picture, and every later check then judges
+    it as art: say the cause."""
     found = chroma.detect_background(rgba)
-    ring = chroma.ring_mask(*keyed.shape[:2])
-    if found.kind in (asked, "transparent") or (keyed[..., 3][ring] < limits.EMPTY_ALPHA.value).any():
+    if found.kind in (asked, "transparent"):
         return []
     seen = {"green": "초록", "magenta": "마젠타"}.get(found.kind)
-    if asked != "transparent":
-        looks = f" 배경은 {seen}으로 보입니다." if seen else ""
+    if asked == "transparent":
+        if not seen or found.cut_plate:
+            return []
+        return [finding("key_kept", f"--key transparent 라서 {seen}으로 보이는 배경을 지우지 않았습니다.", level="note",
+                        next_action="배경이면 --key 를 빼세요. 그림이면 그대로 쓰면 됩니다.")]
+    empty = limits.EMPTY_ALPHA.value
+    cleared = (keyed[..., 3] < empty) & (rgba[..., 3] >= empty)
+    if seen:  # the other key: more of that backdrop left on the border than was cleared there
+        ring = chroma.ring_mask(*keyed.shape[:2])
+        left = ring & (keyed[..., 3] >= empty) & (
+            np.linalg.norm(rgba[..., :3].astype(np.float32) - found.key, axis=2) <= limits.KEY_TOLERANCE.value)
+        if int(left.sum()) <= int((cleared & ring).sum()):
+            return []
         return [finding("key_mismatch",
-                        f"--key {asked} 를 주셨는데 가장자리에서 그 색을 찾지 못해 아무것도 지우지 않았습니다.{looks}",
+                        f"--key {asked} 를 주셨는데 배경은 {seen}으로 보입니다. 배경이 지워지지 않았습니다.",
                         next_action="--key 를 빼고 다시 실행하세요. 아래의 다른 경고는 배경을 그림으로 보고 낸 것입니다.")]
-    if not seen or found.cut_plate:
+    if cleared.any():
         return []
-    return [finding("key_kept", f"--key transparent 라서 {seen}으로 보이는 배경을 지우지 않았습니다.", level="note",
-                    next_action="배경이면 --key 를 빼세요. 그림이면 그대로 쓰면 됩니다.")]
+    return [finding("key_mismatch", f"--key {asked} 를 주셨는데 그 색을 찾지 못해 아무것도 지우지 않았습니다.",
+                    next_action="배경색을 확인하세요. 초록·마젠타가 아니면 그 색으로 다시 만들거나 --key transparent 를 주세요.")]
 
 
 def _keying(rgba: np.ndarray, name: str, options: Options) -> chroma.Keying:
@@ -352,6 +362,9 @@ def _moved_mark(rgba: np.ndarray, background: chroma.Background, mark: watermark
         value=info, limit=limits.MARK_MOVED_SHARE,
         next_action="strip.png에서 그 자리를 확인하세요." if remove
         else "제미나이 출력이 맞으면 process --trust-mark-spot 으로 지웁니다.")]
+    if remove and overlap:
+        findings.append(finding("mark_overlaps_art", "별 마크가 그림과 겹칩니다. 눈으로 확인해야 합니다.", value=overlap,
+                                next_action="strip.png에서 겹친 자리를 확인하세요."))
     if remove and source_format == "JPEG":
         findings.append(finding("mark_restore_approximate", "JPEG 원본이라 별 마크 복원이 정확하지 않습니다.",
                                 next_action="가능하면 PNG 원본을 쓰세요."))
@@ -791,9 +804,10 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
         if left <= 0 or top <= 0 or right >= cw or bottom >= ch:
             # cut art is solid at the edge; a stray faint pixel there (key or compression residue) is not
             X, Y = fx + frame.x, fy + frame.y
-            at_edge = (X <= 0) | (Y <= 0) | (X >= cw - 1) | (Y >= ch - 1)
+            # within 2 px: the cut line of clipped art is often softened, with solid art right behind it
+            near = (X <= 2) | (Y <= 2) | (X >= cw - 3) | (Y >= ch - 3)
             solid = frame.rgba[fy, fx, 3] >= limits.SOLID_ALPHA.value
-            faint = bool(solid.any() and not (solid & at_edge).any())
+            faint = bool(solid.any() and not (solid & near).any())
             findings.append(finding(
                 "touches_edge", f"r{frame.row}c{frame.col}: "
                 + ("옅은 화소만 칸 경계에 닿습니다." if faint else "그림이 칸 경계에 닿거나 넘습니다."),
@@ -846,7 +860,7 @@ def analyse(source: inputs.Source, options: Options) -> Sheet:
     align = anchor.alignment(options.motion, options.baseline_align)
     item["baseline_align"] = align
     # only "bottom" places each frame by its own anchor; a row shares the cell's middle, and center the box's
-    if options.anchor_x and (align == "center" or align in ("row", "sheet") and options.anchor_x != "cell"):
+    if options.anchor_x and not options.keyed_only and (align == "center" or align in ("row", "sheet") and options.anchor_x != "cell"):
         findings.append(finding(
             "anchor_x_ignored",
             f"--anchor-x {options.anchor_x} 는 {align} 정렬에서 쓰지 않습니다(--motion {options.motion}).",

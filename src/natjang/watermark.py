@@ -851,9 +851,10 @@ def _lift_resized(rgba: np.ndarray, trust: bool, companion: bool = False,
     None where no removal is believable."""
     candidates = _resized_candidates(rgba)
     fitting = _fitting(rgba, candidates)
-    if only is not None:  # --mark-at: the star pointed at, and no other
-        fitting = [m for m in fitting if all(abs(m.box[i] + m.box[i + 2] / 2 - only[i] - only[i + 2] / 2)
-                                             < min(m.box[i + 2], only[i + 2]) / 2 for i in (0, 1))]
+    if only is not None:  # --mark-at: stars centred in the pointed box and not bigger than it, no other
+        fitting = [m for m in fitting if m.size <= limits.MARK_AT_SIZE.value * only[2]
+                   and all(abs(m.box[i] + m.box[i + 2] / 2 - only[i] - only[i + 2] / 2) < only[i + 2] / 2
+                           for i in (0, 1))]
     if not fitting:
         return None
     small = min(m.size for m in candidates)

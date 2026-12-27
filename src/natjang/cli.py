@@ -32,8 +32,13 @@ class Parser(argparse.ArgumentParser):
         sys.exit(report.EXIT_USAGE)
 
 
+def _printable(text: str) -> str:
+    """A file name or a JSON string can hold a lone surrogate, which cannot be written out."""
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def emit(payload: dict) -> None:
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    print(_printable(json.dumps(payload, ensure_ascii=False, indent=2)))
 
 
 def _grid(text: str) -> tuple[int, int]:
@@ -219,7 +224,8 @@ def _conflict(args) -> str | None:
     frame_only = ("grid", "frames", "directions", "match_height", "fade_warn", "min_cc_px", "baseline_align")
     for mode, ignored in (("parts", sheet_only + frame_only), ("keyed_png_only", sheet_only)):
         used = [name for name in ignored if getattr(args, name, None) is not None and getattr(args, name) is not False]
-        used += [name for name, default in _UNUSED[mode].items() if getattr(args, name, default) != default]
+        used += [name for name, default in _UNUSED[mode].items() if getattr(args, name, default) != default
+                 and not (name == "anchor_x" and args.anchor_x == "head")]  # "head" was the default: still taken
         if getattr(args, mode, False) and used:
             return f"--{mode.replace('_', '-')} 와 함께 쓸 수 없습니다: " \
                 + ", ".join("--" + name.replace("_", "-") for name in used)
@@ -270,7 +276,7 @@ def _is_atlas_manifest(path: Path) -> bool:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data.get("generator") == manifest.GENERATOR and data.get("kind") == "atlas"
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         return False
 
 
@@ -314,7 +320,7 @@ def _write_manifest(out_dir: Path, protected: set[Path], force: bool) -> list[di
     if path.exists():
         try:
             ours = json.loads(path.read_text(encoding="utf-8")).get("generator") == manifest.GENERATOR
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError, AttributeError, RecursionError):
             ours = False
         if not ours and not force:
             raise NatjangError("output_exists", f"natjang이 만들지 않은 manifest.json이 있습니다: {path}",
@@ -326,7 +332,8 @@ def _write_manifest(out_dir: Path, protected: set[Path], force: bool) -> list[di
         return []
     data = manifest.build(metas)
     findings = manifest.validate(data, out_dir) + manifest.dropped(path, data, out_dir)
-    _write(out_dir, {"manifest.json": json.dumps(data, ensure_ascii=False, indent=2).encode()}, protected, True)
+    _write(out_dir, {"manifest.json": json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8", "backslashreplace")},
+           protected, True)
     return findings
 
 
@@ -516,5 +523,5 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         emit(payload)
     else:
-        print(human(payload))
+        print(_printable(human(payload)))
     return report.exit_code(payload["status"])
