@@ -8,7 +8,8 @@ https://github.com/0x0funky/agent-sprite-forge
 
 Adapted: key estimation from the border ring, un-mixing, despill by key dominance, enclosed-pocket
 removal (`src/natjang/chroma.py`), and the near-duplicate rule and several default limits
-(`src/natjang/qa.py`, `src/natjang/limits.py`).
+(`src/natjang/qa.py`, `src/natjang/limits.py`), and the head match of `skills/generate2dsprite/scripts/sheet_qc.py`
+(`head_ratios`) with its 8-levels-a-channel colour histogram (`src/natjang/compare.py`, `src/natjang/qa.py`).
 
 ```
 MIT License

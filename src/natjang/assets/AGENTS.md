@@ -19,6 +19,7 @@ natjang assemble out/atlas.parts.json --out new.png --json             # 원래 
 natjang pack out --out atlas/atlas.webp --json        # 아틀라스 + atlas.json
 natjang pack --check atlas/atlas.json --json          # 쓰지 않고 검사
 natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zoom-edges --json
+natjang compare atlas/atlas.json --out qa/c.png --json    # 1프레임 그림과 동작을 나란히 (판정 없음)
 ```
 
 ## 배경 제거 옵션
@@ -120,6 +121,21 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zo
 - `downscaled`(참고)가 있으면 원본에서 잰 좌표는 결과에 맞지 않습니다.
 - 대기는 `--motion idle`, 공격처럼 몸이 앞으로 나가는 동작은 `--motion attack`, 열마다 방향이 다른 시트는 `--motion turn`입니다.
 - 행이 8개면 방향은 S,SW,W,NW,N,NE,E,SE이고, 다르면 `--directions`로 알려 주세요.
+
+## 1프레임 그림과 동작 비교
+
+사용자가 "동작이 원래 그림과 너무 다른지" 물으면 `compare`를 쓰고, **`--out` 그림을 직접 보고 판단하세요.** 도구는 판정하지
+않습니다(값이 커도 종료 코드 0). 값은 어디를 볼지 고르는 데 씁니다.
+
+- 건네는 법: 아틀라스 하나(`atlas.json`, 그 폴더나 페이지 그림) / 동작 시트나 프레임 파일 + `--still 1프레임.png` /
+  한 그림 안의 좌표(`--still-rect x,y,w,h`, `--rect x,y,w,h` 여러 번, `--rects 목록.json`). `--base 이름`으로 안에서 기준을
+  고르고 `--focus 이름`으로 볼 동작을 고릅니다. 시트는 격자를 알면 `--grid`를 주세요.
+- 먼저 `items[].still`이 맞는 그림인지 보세요. `compare_first_frame` 참고가 있으면 그 동작은 자기 첫 프레임과 비교한 것이라
+  1프레임 그림과의 차이가 아닙니다. 따로 있는 1프레임 그림은 `--base`나 `--still`로 주세요.
+- `head_residual`, `colour_l1`이 다른 동작보다 뚜렷이 큰 곳, `head_scale`이 1에서 먼 곳부터 보세요. 자세, 든 도구, 방향이
+  달라도 커지므로 값만으로 "다른 그림"이라고 말하지 마세요. 머리 위에 도구가 있으면 `head_*`는 도구를 잽니다.
+- `head_scale_at_limit`이 참인 값, `compare_size_skipped`로 빈 크기 값은 크기 근거로 쓰지 마세요.
+- 무엇이 다른지(머리 크기, 옷 색, 방향 등)를 그림에서 본 대로 사용자에게 말하고, 다시 만들지는 사용자가 정합니다.
 
 ## 종료 코드
 

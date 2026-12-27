@@ -28,6 +28,7 @@ class Source:
     name: str
     data: bytes
     origin: Path
+    folder: str = ""  # the folder inside a zip
 
 
 @dataclass
@@ -99,7 +100,7 @@ def _from_zip(path: Path, max_files: int, max_bytes: int) -> list[Source]:
                 total += len(data)
                 if total > max_bytes:
                     _check_count([total], max_files, max_bytes)
-                sources.append(Source(name.name, data, path.resolve()))
+                sources.append(Source(name.name, data, path.resolve(), "/".join(name.parts[:-1])))
             return sources
     except (zipfile.BadZipFile, NotImplementedError, EOFError) as error:
         raise NatjangError("bad_zip", f"zip을 읽지 못했습니다: {error}", "압축 파일을 다시 만드세요.") from error

@@ -9,11 +9,12 @@
 
 ## 먼저: 확인하지 못한 것
 
+- `compare`의 값이 사람이 보는 "다름"과 얼마나 맞는지는 시험하지 않았습니다. 그래서 판정하지 않고 값과 그림만 냅니다.
 - 저장소의 시험은 모두 합성 그림입니다. 실제 시트로 잰 값은 저장소 밖에서 잰 것이고, 문턱값 몇 개는 그 시트에 맞춰 정했습니다
   ([docs/criteria.md](docs/criteria.md)의 `measured`).
 - **게임 엔진에서 읽어 보지 않았습니다.** manifest 형식도 특정 엔진에 맞춘 것이 아닙니다. 아틀라스의 여백은 원래 크기에서
   저장 손실만 확인했고, 확대·축소 때의 번짐은 시험하지 않았습니다.
-- 0.10.2의 테스트는 Python 3.13, SciPy 1.18.1에서 돌렸습니다. 최소 버전(Python 3.11, SciPy 1.11)에서는 돌려 보지 않았습니다.
+- 0.11.0의 테스트는 Python 3.13, SciPy 1.18.1에서 돌렸습니다. 최소 버전(Python 3.11, SciPy 1.11)에서는 돌려 보지 않았습니다.
 - 별 마크 감지는 합성 시트에서도 틀립니다. 마크 없는 60장 중 2장에 경고했고, 마크를 넣은 120건 중 7건은 못 찾았고 5건은 1~3px 어긋났습니다.
 - 문턱값 가운데 상당수는 다른 프로젝트 하나의 기본값(선례)이라 경고에만 씁니다. [docs/criteria.md](docs/criteria.md)
 
@@ -44,6 +45,7 @@ natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/preview.pn
 natjang process parts/ --out-dir out --parts --max-files 500    # 따로 떨어진 파츠: 배경 지운 PNG만
 natjang process atlas.png --out-dir out --rects parts.json       # 파츠 시트를 위치 목록대로 자르기
 natjang assemble out/atlas.parts.json --out new.png              # 고친 파츠를 원래 자리에 다시 붙이기
+natjang compare atlas/atlas.json --out qa/compare.png --json    # 1프레임 그림과 동작을 나란히 (판정 없음)
 natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
 ```
 
@@ -146,6 +148,61 @@ natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
 - 배경색이 진하게 남은 곳은 `key_leftover`로 자리를 알립니다(판정 안 함). 더 옅게 남은 곳(우세 40~80)은
   `key_leftover_soft`에 적고, `--clean-gaps`나 `extra_seeds`를 썼으면 참고로도 알립니다. `--clean-gaps`는 그 색을 모두(주로 좁은 틈),
   `--mask-override`의 `unmix_boxes`는 지정한 상자 안의 연기·빛을 반투명으로 바꿉니다. 선명한 초록·마젠타 그림은 비칠 수 있습니다.
+
+## 1프레임 그림과 동작 비교 (`compare`)
+
+캐릭터의 1프레임 그림과 동작 프레임이 얼마나 다른지 보고 판단할 수 있게, **나란히 놓은 그림과 값**을 냅니다. **판정하지
+않습니다.** 값이 커도 경고하지 않고 종료 코드도 바뀌지 않습니다. "너무 다르다"를 가를 출처 있는 문턱값을 찾지 못했고,
+자세·도구·방향이 달라도 값이 커지기 때문입니다.
+
+```sh
+natjang compare atlas/atlas.json --out qa/c.png --json               # 아틀라스 하나 (폴더나 페이지 그림도 됨)
+natjang compare atlas/atlas.json --base hero_idle --focus hero --out qa/c.png   # 기준과 볼 동작 고르기
+natjang compare walk.png --grid 4x3 --still hero.png --out qa/c.png   # 동작 시트 + 1프레임 그림
+natjang compare walk/ --still hero.png --out qa/c.png                 # 프레임 파일 (폴더, zip, 파일 여러 개)
+natjang compare sheet.png --grid 4x1 --out qa/c.png                   # 시트 하나: 행마다 첫 프레임이 기준
+natjang compare sheet.png --still-rect 0,0,256,256 --rect 256,0,256,256 --rect 512,0,256,256 --out qa/c.png   # 좌표
+natjang compare atlas.png --rects parts.json --base idle_0 --out qa/c.png   # 다른 도구의 아틀라스 + 좌표 목록
+natjang compare atlas/atlas.json --still-rect 2,2,61,155 --out qa/c.png     # 아틀라스 페이지 안의 좌표가 기준
+```
+
+**기준 그림을 고르는 순서**: `--still 파일`(과 `--still-rect`) → `--base 이름`(프레임이나 동작의 첫 프레임) → 동작 이름
+앞부분과 같은 한 장짜리(`hero`, `hero_idle`은 `hero_walk`의 기준, `idle` 한 장은 모든 동작의 기준) → 그 동작의 첫 프레임.
+어느 것을 썼는지는 `still`, `still_chosen`(`given`, `same_name`, `first_frame`)에 있습니다. 두 프레임 이상인 것만 동작으로
+봅니다(`--still`을 주면 한 프레임도 비교).
+
+| 값 (프레임마다, `median`은 동작의 중앙값) | 뜻 | 참고 |
+|---|---|---|
+| `head_scale` | 기준 머리를 몇 배 하면 가장 잘 맞는지 (0.5~2.0) | `head_scale_at_limit`이 참이면 범위 끝이라 믿지 마세요 |
+| `head_residual` | 그때 남는 색 차이 (0~255, 0이면 같음) | 다른 머리, 다른 방향, 머리 위의 도구에서 커집니다 |
+| `height_ratio`, `width_ratio` | 그려진 것 전체의 키·너비 비율 | 걷는 다리, 든 도구, 앉은 자세에서도 변합니다 |
+| `colour_l1` | 색 분포 차이 (0~2) | 옷 색이 바뀌면 커집니다. 색이 차지하는 넓이가 달라져도, 저장 방식이 달라도 조금 커집니다 |
+
+- "머리"는 **그려진 것의 위 35%**입니다. 머리 위로 올린 도구·무기·이펙트가 있으면 `head_*`는 그것을 잽니다. 작은 점
+  (64화소 미만)은 빼고 잽니다. 그림자도 진하면(알파 128 이상) 그림으로 셉니다.
+- 크기 값(`head_scale`, `height_ratio`, `width_ratio`)은 두 그림의 화소 배율이 같을 때만 냅니다. 같은 그림 안(시트, 좌표,
+  아틀라스 페이지)이거나 칸 크기가 같으면 같다고 봅니다. 아니면 비우고, 같다는 걸 알면 `--same-scale`을 주세요.
+  `process`를 따로 돌린 시트끼리는 각자 칸에 맞춰 늘리거나 줄였을 수 있습니다.
+- 재는 것은 건넨 그림 그대로입니다. 별 마크는 지우지 않고 알리기만 합니다(`compare_mark_seen`).
+- 그림(`--out`, PNG)은 왼쪽이 기준, 선 오른쪽이 프레임입니다. 칸 아래 글은 이름, `head` 배율(`!`는 범위 끝) `d` 남는 차이,
+  `h` 키 비율 `c` 색 차이입니다. 한 줄에 12프레임씩 놓습니다.
+- 확인하지 못한 것: 값이 사람이 보는 "다름"과 얼마나 맞는지는 시험하지 않았습니다. 옆모습 기준에 앞모습 동작처럼 방향이
+  다르면 같은 캐릭터여도 값이 큽니다.
+
+## 그 밖의 옵션
+
+- `--directions S,W,E,N`: 행마다 붙일 방향 이름(행 수만큼). 없으면 8행은 S~SE, 그 밖은 `row0`…
+- `--cadence contact|neutral`: walk의 0번 프레임이 발을 디딘 자세인지(기본) 가운데 자세인지. 왼발·오른발 검사에서 견줄 짝이
+  달라집니다.
+- `--despill conservative|strong|off`: 가장자리에 묻은 배경색을 빼는 정도(기본 conservative). `strong`은 노랑·연두가
+  탁해질 수 있고 `off`는 색이 남습니다.
+- `--hole-threshold 1~48`(기본 48), `--hole-min-px`(기본 16): 그림에 둘러싸인 배경색을 지우는 조건.
+- `--key-color auto|#00FF00|#FF00FF`: `--key`의 다른 이름.
+- `--min-cc-px N`: N화소보다 작은 조각을 지웁니다(기본 끔, 가장 큰 조각은 남김). 반짝이 이펙트도 지워집니다.
+- `--fps 1~50`(기본 8): GIF와 manifest의 재생 속도.
+- `--q 82~86`(기본 85): 손실 WebP 품질. `--max-bytes N`: 시트(`pack`은 아틀라스)가 N바이트를 넘으면 경고.
+- `--max-mb N`(기본 512): 한 번에 읽는 입력 총 용량.
+- `pack --max-size`, `--gutter`(기본 2): 페이지 한 변의 최대 px, 스프라이트 사이 투명 여백.
 
 ## 알려진 한계
 

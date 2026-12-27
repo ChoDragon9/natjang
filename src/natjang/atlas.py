@@ -68,6 +68,26 @@ def _ranged(kind, low, high):
     return parse
 
 
+def _grid(text: str) -> tuple[int, int]:
+    try:
+        cols, rows = (int(v) for v in text.lower().split("x"))
+    except ValueError:
+        raise argparse.ArgumentTypeError("격자는 4x4 처럼 열x행으로 적습니다") from None
+    if not (1 <= cols <= 64 and 1 <= rows <= 64):
+        raise argparse.ArgumentTypeError("격자는 1~64입니다")
+    return cols, rows
+
+
+def _box(text: str) -> tuple[int, int, int, int]:
+    try:
+        x, y, w, h = (int(v) for v in text.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError("좌표는 x,y,너비,높이 네 정수입니다") from None
+    if x < 0 or y < 0 or w < 1 or h < 1:
+        raise argparse.ArgumentTypeError("x, y는 0 이상, 너비와 높이는 1 이상입니다")
+    return x, y, w, h
+
+
 def add_parsers(commands, parser_class) -> None:
     """Register ``pack`` and ``preview`` on an argparse subparsers object."""
     build = commands.add_parser("pack", allow_abbrev=False, help="낱장 스프라이트를 아틀라스로 묶음",
@@ -92,6 +112,27 @@ def add_parsers(commands, parser_class) -> None:
     build.add_argument("--json", action="store_true")
     build.set_defaults(usage_error=build.error)
 
+    beside = commands.add_parser("compare", allow_abbrev=False,
+                                 help="1프레임 그림과 동작 프레임을 나란히 놓고 값을 냄 (판정 없음)")
+    beside.add_argument("motion", nargs="+",
+                        help="natjang 아틀라스(.json, 그 폴더나 페이지 그림), 동작 시트 한 장, 또는 프레임 파일들·폴더·zip")
+    beside.add_argument("--out", required=True, help="나란히 놓은 그림 PNG")
+    beside.add_argument("--still", metavar="FILE", help="기준 1프레임 그림 파일 (없으면 동작 쪽에서 고름)")
+    beside.add_argument("--still-rect", type=_box, metavar="X,Y,W,H",
+                        help="기준이 되는 좌표: --still 그림 안, 없으면 동작 그림(아틀라스 페이지) 안")
+    beside.add_argument("--base", metavar="NAME", help="동작 쪽에서 기준으로 쓸 프레임이나 동작(첫 프레임) 이름")
+    beside.add_argument("--rect", type=_box, action="append", metavar="X,Y,W,H", help="동작 프레임의 좌표 (여러 번)")
+    beside.add_argument("--rects", metavar="FILE", help="좌표 목록 JSON (TexturePacker, Aseprite, natjang parts)")
+    beside.add_argument("--grid", type=_grid, help="동작 시트의 열x행 (생략하면 감지)")
+    beside.add_argument("--focus", action="append", metavar="NAME", help="이 이름과, 이 이름으로 시작하는 동작만 (hero 는 hero_walk 도, 여러 번)")
+    beside.add_argument("--key", choices=("auto", "green", "magenta", "transparent"), default="auto")
+    beside.add_argument("--same-scale", action="store_true",
+                        help="두 그림의 화소 배율이 같음: 칸 크기가 달라도 크기 값을 냄")
+    beside.add_argument("--bg", choices=("checker", "dark", "light"), default="checker")
+    beside.add_argument("--force", action="store_true")
+    beside.add_argument("--json", action="store_true")
+    beside.set_defaults(usage_error=beside.error)
+
     show = commands.add_parser("preview", allow_abbrev=False, help="아틀라스를 눈으로 볼 그림을 만듦")
     show.add_argument("image", help="manifest에 적힌 아틀라스 파일 중 하나")
     show.add_argument("--manifest", required=True)
@@ -107,6 +148,9 @@ def add_parsers(commands, parser_class) -> None:
 
 
 def run(args) -> dict:
+    if args.command == "compare":
+        from . import compare
+        return compare.run(args)
     if args.command == "preview":
         from . import atlas_preview
         return atlas_preview.run(args)

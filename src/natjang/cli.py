@@ -1,4 +1,4 @@
-"""natjang inspect | process | manifest | pack | preview | guide.
+"""natjang inspect | process | manifest | pack | preview | compare | guide.
 
 stdout carries only the result (JSON with --json); everything else goes to stderr.
 """
@@ -39,16 +39,6 @@ def _printable(text: str) -> str:
 
 def emit(payload: dict) -> None:
     print(_printable(json.dumps(payload, ensure_ascii=False, indent=2)))
-
-
-def _grid(text: str) -> tuple[int, int]:
-    try:
-        cols, rows = (int(v) for v in text.lower().split("x"))
-    except ValueError:
-        raise argparse.ArgumentTypeError("격자는 4x4 처럼 열x행으로 적습니다") from None
-    if not (1 <= cols <= 64 and 1 <= rows <= 64):
-        raise argparse.ArgumentTypeError("격자는 1~64입니다")
-    return cols, rows
 
 
 def _ranged(kind, low, high):
@@ -94,7 +84,7 @@ def build_parser() -> Parser:
 
     shared = Parser(add_help=False)
     shared.add_argument("input", help="PNG/JPEG/WebP 파일, 폴더, zip")
-    shared.add_argument("--grid", type=_grid, help="열x행 (생략하면 감지)")
+    shared.add_argument("--grid", type=atlas._grid, help="열x행 (생략하면 감지)")
     shared.add_argument("--frames", type=_ranged(int, 1, 4096), help="그림이 있어야 할 칸 수")
     shared.add_argument("--motion", choices=("walk", "idle", "attack", "other", "turn"), default="walk",
                         help="turn: 열마다 방향이 다른 시트 (흐림을 비교하지 않음)")
@@ -475,8 +465,13 @@ def run_manifest(folder: str) -> dict:
 
 def human(payload: dict) -> str:
     lines = [f"{payload['command']}: {payload['status']}"]
+    if payload["command"] == "compare" and payload["status"] == "pass":
+        lines = ["compare: 값만 냅니다 (판정 없음)"]
     for item in payload["items"]:
-        lines.append(f"  {item['file']}: {item['status']}" + (f" -> {where}" if (where := item.get("output") or item.get("keyed_png")) else ""))
+        state = item["status"]
+        if "median" in item:  # compare: the values are the result
+            state = f"기준 {item['still']}, " + " ".join(f"{k}={v}" for k, v in item["median"].items() if v is not None)
+        lines.append(f"  {item['file']}: {state}" + (f" -> {where}" if (where := item.get("output") or item.get("keyed_png")) else ""))
     for warning in payload["warnings"]:
         where = f"{warning['file']}: " if warning.get("file") else ""
         lines.append(f"  [{warning['level']}] {warning['code']}: {where}{warning['message']}"
@@ -491,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if getattr(args, "key_mode", None) == "floodfill" and (args.hole_threshold, args.hole_min_px) != (None, None):
         parser.error("--hole-threshold 와 --hole-min-px 는 --key-mode holes 에서만 씁니다")
-    if getattr(args, "rects", None) is not None:
+    if args.command != "compare" and getattr(args, "rects", None) is not None:
         args.parts = True
     if conflict := _conflict(args):
         parser.error(conflict)
@@ -508,7 +503,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "assemble":
             payload = run_assemble(args.parts_json, args.out, args.force)
         else:
-            payload = atlas.run(args) if args.command in ("pack", "preview") else run(args)
+            payload = atlas.run(args) if args.command in ("pack", "preview", "compare") else run(args)
     except (NatjangError, OSError, MemoryError) as error:
         if not isinstance(error, NatjangError):
             error = NatjangError("io_error", f"{type(error).__name__}: {error}", "경로와 권한을 확인하세요.")
