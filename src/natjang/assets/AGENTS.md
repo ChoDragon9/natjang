@@ -17,6 +17,7 @@ natjang process parts/ --out-dir out --parts --max-files 500 --json   # 파츠: 
 natjang process atlas.png --out-dir out --rects parts.json --json      # 위치 목록대로 자르기
 natjang assemble out/atlas.parts.json --out new.png --json             # 원래 자리에 다시 붙이기
 natjang pack out --out atlas/atlas.webp --json        # 아틀라스 + atlas.json
+natjang pack sprites/ --out atlas/atlas.webp --keep-bounds --json   # 자르지 않고 원본 캔버스 그대로 (ox/oy=0)
 natjang pack --check atlas/atlas.json --json          # 쓰지 않고 검사
 natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/p.png --zoom-edges --json
 natjang compare atlas/atlas.json --out qa/c.png --json    # 1프레임 그림과 동작을 나란히 (판정 없음)
@@ -60,9 +61,15 @@ natjang optimize atlas/atlas.json --out small --max-display-px 80 --json   # 화
 - `--keyed-png`는 원본 크기, `--frames-png`는 출력 칸 크기로 줄인 뒤 자른 PNG입니다.
 - `pack`의 입력은 `process --frames-png` 폴더(또는 `*.frames.json`)나 PNG·무손실 WebP입니다. `이름_anim_4f.png`는 가로
   4장으로 나눕니다(기준점은 그림 아래 가운데, fps 8은 `fps_default`). 페이지가 여러 장이면 `outputs[]`를 읽으세요.
+  손실 WebP(VP8)·JPEG는 `lossy_input` 오류로 거절합니다 — PNG로 디코딩해 한 폴더에 스테이징한 뒤 `--lossless`로 묶으세요(README의 예시).
+  `process --lossless`·`--frames-png` 출력은 그대로 넣을 수 있습니다.
 - `atlas.json`과 `*.frames.json`의 `ow`,`oh`는 자르기 전 출력 칸 크기, `ox`,`oy`는 자른 그림이 그 칸에서 시작하는 자리입니다.
   `ow`x`oh` 빈 칸의 (`ox`,`oy`)에 붙이면 자르기 전 칸이 됩니다. 칸 기준 기준점은 (`ox`+`ax`, `oy`+`by`)입니다. 자르지 않은
   칸 그대로가 필요하면 `process`가 쓴 `.webp` 시트를 쓰세요.
+- `pack --keep-bounds`는 alpha>0로 자르지 않고 원본 캔버스 크기 그대로 묶습니다(투명 여백을 스프라이트 사각형에 포함). manifest는
+  `w=ow`, `h=oh`, `ox=oy=0`, 기준점은 캔버스 아래 가운데(`ax=ow/2`, `by=oh`)입니다. `frames.json` 입력은 각 프레임을 `ow`x`oh`
+  칸에 되돌려 놓고 `ax`/`by`·`regions`를 그만큼 옮깁니다(칸 밖이면 `bad_frames_json`). DOM/SVG 아틀라스에서 여백·`contain`
+  정렬을 복원 없이 바로 그리려는 사용자가 요청할 때 씁니다. `--check`와는 함께 못 씁니다.
 - `pack --rename-map 이름.json`: `{"시트/row0/0":"새 이름"}`. 동작 이름은 그대로이고 동작의 `frames`에는 새 이름이 들어갑니다.
 - `preview --zoom-edges`는 24곳까지입니다(`zoom_partial`). `--focus 이름`(스프라이트나 동작, 여러 번 가능)으로 고르거나
   `--all-zooms`로 모두 그리세요. 그물 같은 좁은 틈을 확인할 때는 24곳만 보고 끝내지 마세요.

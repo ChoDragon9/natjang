@@ -252,6 +252,91 @@ def test_size_warnings(tmp_path):
     assert wide["warnings"][0]["limit"] == limits.TEXTURE_SAFE_SIDE.value
 
 
+# ---------------------------------------------------------------- --keep-bounds
+
+def padded(w, h, left, top, art_w, art_h, colour=(200, 60, 40)):
+    """A transparent canvas of w x h with a solid block at (left, top)."""
+    out = np.zeros((h, w, 4), np.uint8)
+    out[top:top + art_h, left:left + art_w] = (*colour, 255)
+    return out
+
+
+def test_keep_bounds_keeps_the_canvas_where_the_default_trims_it(tmp_path):
+    folder = tmp_path / "art"
+    save(padded(64, 48, 10, 12, 20, 30), folder / "tree.png")
+    save(padded(64, 48, 40, 2, 8, 8, (40, 80, 200)), folder / "rock.png")
+
+    trimmed = tmp_path / "trimmed" / "a.png"
+    assert call("pack", folder, "--out", trimmed)["status"] == "pass"
+    plain = json.loads(trimmed.with_suffix(".json").read_text(encoding="utf-8"))["sprites"]
+    assert (plain["tree"]["w"], plain["tree"]["h"], plain["tree"]["ox"], plain["tree"]["oy"]) == (20, 30, 10, 12)
+    assert (plain["tree"]["ox"] + plain["tree"]["ax"], plain["tree"]["oy"] + plain["tree"]["by"]) == (32, 48)
+
+    kept = tmp_path / "kept" / "a.png"
+    result = call("pack", folder, "--out", kept, "--keep-bounds")
+    assert result["status"] == "pass" and call("pack", "--check", kept.with_suffix(".json"))["status"] == "pass"
+    data = json.loads(kept.with_suffix(".json").read_text(encoding="utf-8"))
+    page = np.array(Image.open(kept).convert("RGBA"))
+    assert sorted((s["w"], s["h"], s["ow"], s["oh"], s["ox"], s["oy"]) for s in data["sprites"].values()) \
+        == [(64, 48, 64, 48, 0, 0)] * 2
+    for name, source in (("tree", "tree.png"), ("rock", "rock.png")):
+        s = data["sprites"][name]
+        assert (s["ax"], s["by"]) == (32, 48)  # the canvas bottom centre: same place the trimmed pack puts it
+        back = page[s["y"]:s["y"] + s["h"], s["x"]:s["x"] + s["w"]]
+        assert np.array_equal(back, np.array(Image.open(folder / source).convert("RGBA")))  # margins and all
+
+
+def test_keep_bounds_strip_frames_keep_their_step_and_height(tmp_path):
+    folder = tmp_path / "art"
+    cells = [padded(50, 64, 5, 10 + 4 * i, 30, 40 - 4 * i, (90 + 20 * i, 90, 160)) for i in range(4)]
+    save(np.concatenate(cells, axis=1), folder / "hero_anim_4f.png")
+    out = tmp_path / "a.png"
+    result = call("pack", folder, "--out", out, "--keep-bounds")
+    assert result["status"] == "pass" and call("pack", "--check", out.with_suffix(".json"))["status"] == "pass"
+    data = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    assert data["animations"]["hero"] == {"frames": [f"hero/{i}" for i in range(4)], "fps": 8, "baseline": 64}
+    page = np.array(Image.open(out).convert("RGBA"))
+    strip = np.array(Image.open(folder / "hero_anim_4f.png").convert("RGBA"))
+    for i in range(4):
+        s = data["sprites"][f"hero/{i}"]
+        assert (s["w"], s["h"], s["ow"], s["oh"], s["ox"], s["oy"], s["ax"], s["by"]) == (50, 64, 50, 64, 0, 0, 25, 64)
+        assert np.array_equal(page[s["y"]:s["y"] + 64, s["x"]:s["x"] + 50], strip[:, i * 50:(i + 1) * 50])
+
+
+def test_keep_bounds_puts_frames_json_back_into_its_cell(tmp_path):
+    folder = tmp_path / "p"
+    index = frames_json(folder)
+    out = tmp_path / "kept" / "a.png"
+    result = call("pack", index, "--out", out, "--keep-bounds")
+    assert result["status"] == "pass" and call("pack", "--check", out.with_suffix(".json"))["status"] == "pass"
+    data = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    page = np.array(Image.open(out).convert("RGBA"))
+    for i in (0, 1):
+        s = data["sprites"][f"s/S/{i}"]
+        assert (s["w"], s["h"], s["ow"], s["oh"], s["ox"], s["oy"]) == (100, 100, 100, 100, 0, 0)
+        assert (s["ax"], s["by"]) == (50.5, 90 + i)  # recorded (ox + ax, oy + by)
+        back = np.zeros((100, 100, 4), np.uint8)
+        back[50:90, 35:65] = np.array(Image.open(folder / "s.frames" / f"{i}.png").convert("RGBA"))
+        assert np.array_equal(page[s["y"]:s["y"] + 100, s["x"]:s["x"] + 100], back)
+    assert data["sprites"]["s/S/0"]["regions"][0]["box"] == [39, 54, 10, 10]
+    plain = tmp_path / "plain" / "a.png"
+    call("pack", index, "--out", plain)
+    before = json.loads(plain.with_suffix(".json").read_text(encoding="utf-8"))["sprites"]["s/S/0"]
+    assert (before["w"], before["h"], before["ox"], before["oy"], before["ax"]) == (30, 40, 35, 50, 15.5)
+
+
+def test_keep_bounds_refuses_a_frames_json_crop_outside_its_cell(tmp_path):
+    index = frames_json(tmp_path / "p", lambda e: [{**e[0], "ox": 80}, e[1]])
+    assert call("pack", index, "--out", tmp_path / "plain" / "a.png")["status"] == "pass"
+    assert error_code("pack", index, "--out", tmp_path / "a.webp", "--keep-bounds") == "bad_frames_json"
+
+
+def test_keep_bounds_is_refused_with_check(packed):
+    with pytest.raises(SystemExit) as stop:
+        call("pack", "--check", packed[0].with_suffix(".json"), "--keep-bounds")
+    assert stop.value.code == 2
+
+
 # ---------------------------------------------------------------- frames.json
 
 def test_frames_json_is_followed_and_strangers_are_ignored(tmp_path):

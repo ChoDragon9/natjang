@@ -214,6 +214,13 @@
 | 101 | `optimize` 입력이 아틀라스 폴더·페이지 그림일 때 | 폴더 안에 natjang atlas manifest가 하나면 그 manifest로 아틀라스처럼 처리(좌표를 함께 고침), 둘 이상이면 `several_atlases`(오류), manifest에 적힌 페이지 그림 하나만 주면 `atlas_page`(오류, 그 manifest를 주라고 안내). 예전에는 페이지들을 낱장 그림으로 줄여 manifest를 안 고쳤음 — 실전 5장을 0.5배로 줄인 뒤 manifest와 어긋나 `pack --check` 불가 | 요구 | manifest 5개가 든 폴더, 아틀라스 페이지 1장 | 구현 · test_an_atlas_folder_goes_through_its_manifest_and_a_page_needs_it, test_a_folder_with_several_atlases_asks_for_one |
 | 102 | `optimize`의 JPEG 입력 | `.jpg`·`.jpeg`는 다시 쓰지 않고 `optimize_skipped`(참고, `skipped[].reason: jpeg`)로 알림. optimize의 출력은 PNG(원래 PNG이고 `--convert-png` 없음) 아니면 WebP인데, 예전에는 JPEG를 WebP 바이트로 인코딩해 `.jpg` 이름으로 저장하고 `format: jpg`·`converted: false`로 보고했음 | 요구 | 64×64 JPEG 1장 | 구현 · test_jpeg_is_skipped_not_written_as_webp_under_a_jpg_name |
 
+### 0.17.0에서 더한 것 (2026-12-28, 사용자 지시)
+
+| # | 검사 | 기준과 결과 | 등급 | 일부러 틀린 예 | 구현 상태 |
+|---|---|---|---|---|---|
+| 103 | `pack --keep-bounds` (무트림 패킹) | 기본 동작(alpha>0로 잘라 `ox`/`oy`에 자리를 적음)은 그대로. `--keep-bounds`를 주면 자르지 않고 원본 캔버스 크기 그대로 패킹: 투명 여백이 스프라이트 사각형 안에 남고 manifest는 `w=ow`, `h=oh`, `ox=oy=0`, 기준점은 캔버스 아래 가운데(`ax=ow/2`, `by=oh`, 자른 패킹의 (`ox`+`ax`, `oy`+`by`)와 같은 자리). `이름_anim_Nf.png` 띠는 칸(폭 step×원본 높이)을 그대로 유지. `frames.json` 입력은 잘라 둔 프레임을 `ow`×`oh` 칸에 되돌려 놓고 `ax`/`by`·`regions`를 그만큼 옮김(칸 밖이면 `bad_frames_json`). 결과는 `pack --check` 통과, `--check`와 함께 주면 사용 오류 | 요구(사용자 지시: DOM/SVG 아틀라스에서 여백·`contain` 정렬을 별도 복원 없이 쓰기) | 투명 여백이 있는 두 스프라이트(기본은 20×30으로 잘림, `--keep-bounds`는 64×48 그대로), 높이가 다른 띠 프레임 4장, `ox=35, oy=50`으로 잘린 `frames.json`, 칸 밖으로 나가는 프레임 | 구현 · test_keep_bounds_keeps_the_canvas_where_the_default_trims_it, test_keep_bounds_strip_frames_keep_their_step_and_height, test_keep_bounds_puts_frames_json_back_into_its_cell, test_keep_bounds_refuses_a_frames_json_crop_outside_its_cell, test_keep_bounds_is_refused_with_check |
+| 104 | `pack`의 손실 WebP 입력 안내 | `pack`은 PNG·무손실 WebP만 받고, 손실 WebP(VP8)·JPEG는 이름이 아니라 내용으로 가려 `lossy_input` 오류로 거절한다는 점과 손실 WebP 소스를 PNG와 섞을 때 먼저 PNG로 디코딩해 스테이징한 뒤 `--lossless`로 묶는 예시를 README·AGENTS 안내에 명시. 동작 변경 없음 | 요구(사용자 지시) | q80 손실 WebP를 섞은 폴더, `.jpg`를 `.png`로 바꾼 파일 | 구현 · test_lossy_animated_and_other_inputs_are_refused (문서) |
+
 ## 만들기 전에 직접 잰 것 (합성 도형)
 
 표의 [M번호]가 가리키는 값입니다.

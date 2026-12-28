@@ -41,6 +41,7 @@ natjang inspect sheet.png --out-dir qa --json
 natjang process sheets.zip --out-dir out --grid 4x4 --json
 natjang process sheet.png --out-dir out --frames-png       # 프레임별 PNG와 frames.json
 natjang pack out --out atlas/atlas.webp --json              # 아틀라스와 atlas.json
+natjang pack sprites/ --out atlas/atlas.webp --keep-bounds  # 자르지 않고 원본 캔버스 그대로 (투명 여백 유지, ox/oy=0)
 natjang preview atlas/atlas.webp --manifest atlas/atlas.json --out qa/preview.png --zoom-edges
 natjang process parts/ --out-dir out --parts --max-files 500    # 따로 떨어진 파츠: 배경 지운 PNG만
 natjang process atlas.png --out-dir out --rects parts.json       # 파츠 시트를 위치 목록대로 자르기
@@ -90,6 +91,34 @@ natjang guide        # 에이전트용 안내 (AGENTS.md와 같은 내용)
   `protect_boxes`는 상자 안을 통째로 그대로 두므로 상자 안의 배경도 불투명하게 남습니다(`backdrop_in_protect_box`로 알림).
 - 지운 자리·남은 자리의 상자는 원본 화소 좌표(`box`)와 결과 시트 좌표(`out`)를 같이 적습니다. 큰 것부터 20곳이고,
   `--all-boxes`면 전부입니다.
+- `pack`의 입력은 PNG와 무손실 WebP만 받습니다. 손실 압축된 WebP(VP8)·JPEG는 다시 압축하면 화질이 두 번 떨어지므로
+  `lossy_input` 오류로 거절합니다(파일 이름이 아니라 내용으로 가립니다). 손실 WebP 소스를 PNG와 섞어 묶으려면 먼저 PNG로
+  디코딩해 한 폴더에 스테이징한 뒤 pack 하세요. 디코딩은 남아 있는 화소를 그대로 꺼내는 것이라 거기서 손실이 더해지지 않고,
+  다시 손실로 굽지 않으려면 `--lossless`를 붙입니다:
+
+  ```sh
+  python - <<'PY'
+  from pathlib import Path
+  from PIL import Image
+  src, stage = Path("art"), Path("art_png")
+  stage.mkdir(exist_ok=True)
+  for p in sorted(src.iterdir()):
+      if p.suffix.lower() == ".png":
+          (stage / p.name).write_bytes(p.read_bytes())   # PNG는 그대로 복사
+      elif p.suffix.lower() == ".webp":
+          with Image.open(p) as im:
+              im.save(stage / f"{p.stem}.png")            # 손실 WebP는 PNG로 디코딩
+  PY
+  natjang pack art_png --out atlas/atlas.webp --lossless --json
+  ```
+
+  `process --lossless`나 `process --frames-png`가 만든 결과는 그대로 pack에 넣을 수 있습니다.
+- `pack --keep-bounds`는 알파가 있는 화소로 자르지 않고 원본 캔버스 크기 그대로 묶습니다. 투명 여백이 스프라이트 사각형 안에
+  그대로 남고, manifest에는 `ow`/`oh`가 원본 크기, `ox`/`oy`는 `0`, 기준점은 캔버스 아래 가운데(`ax=ow/2`, `by=oh`)로
+  적힙니다. `background-position`이나 칸 크기(`contain`·`center`)로 바로 그리는 DOM/SVG 아틀라스에서 `ox`/`oy`를 다시
+  복원하지 않으려는 옵션이고, 기본 동작(투명 여백을 잘라 내는 것)은 그대로입니다. `process --frames-png`의 `frames.json`을
+  넣으면 잘라 둔 프레임을 `ow`×`oh` 칸에 되돌려 놓고 기준점(`ax`/`by`)과 `regions`를 그만큼 옮깁니다(칸 밖이라 되돌릴 수
+  없으면 `bad_frames_json`). 결과는 `pack --check`를 그대로 통과하며, `--check`와는 함께 쓰지 않습니다.
 - `pack --rename-map 이름.json`(`{"지금 이름": "새 이름"}`)으로 스프라이트 이름을 바꿉니다. `preview --zoom-edges`는 24곳까지
   확대하며, `--focus 이름`으로 고르거나 `--all-zooms`로 모두 볼 수 있습니다.
   `preview`도 `pack --check`처럼 겹친 칸, 좁은 여백, 칸 밖 화소, 빈 스프라이트를 실패로 알립니다. 그림은 그대로 그립니다.

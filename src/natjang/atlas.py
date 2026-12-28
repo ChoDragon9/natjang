@@ -92,7 +92,7 @@ def add_parsers(commands, parser_class) -> None:
     """Register ``pack`` and ``preview`` on an argparse subparsers object."""
     build = commands.add_parser("pack", allow_abbrev=False, help="낱장 스프라이트를 아틀라스로 묶음",
                                 description="낱장 PNG나 process --frames-png 결과를 아틀라스와 manifest로 묶습니다.")
-    build.add_argument("inputs", nargs="*", help="PNG·무손실 WebP, *.frames.json, 또는 그 폴더")
+    build.add_argument("inputs", nargs="*", help="PNG·무손실 WebP, *.frames.json, 또는 그 폴더 (손실 WebP·JPEG는 lossy_input 오류)")
     build.add_argument("--out", help="아틀라스 파일 (.webp 또는 .png)")
     build.add_argument("--manifest", help="manifest 파일 (기본: --out 이름에 .json)")
     build.add_argument("--gutter", type=_ranged(int, 0, 64),
@@ -104,6 +104,8 @@ def add_parsers(commands, parser_class) -> None:
                        default=int(limits.TEXTURE_WARN_SIDE.value), help="페이지 한 변의 최대 px")
     build.add_argument("--group-page", action="store_true",
                        help="한 동작의 프레임을 모두 같은 페이지에 둠 (한 페이지보다 큰 동작만 나누고 경고)")
+    build.add_argument("--keep-bounds", action="store_true",
+                       help="alpha>0로 자르지 않고 원본 캔버스 크기 그대로 묶음 (투명 여백 유지, ox/oy=0, ow/oh=원본)")
     build.add_argument("--lossless", action="store_true", help="무손실 WebP (투명 화소 RGB=0 보장)")
     build.add_argument("--max-bytes", type=_ranged(int, 1, 1 << 40), help="아틀라스 하나가 이보다 크면 경고 (기본값 없음)")
     build.add_argument("--rename-map", metavar="FILE", help='스프라이트 이름을 바꿀 JSON: {"지금 이름": "새 이름"}')
@@ -158,8 +160,8 @@ def run(args) -> dict:
         from . import optimize
         return optimize.run(args)
     if args.check:
-        if args.inputs or args.out or args.manifest or args.rename_map or args.group_page:
-            args.usage_error("--check 는 입력, --out, --manifest, --rename-map, --group-page 와 같이 쓰지 않습니다")
+        if args.inputs or args.out or args.manifest or args.rename_map or args.group_page or args.keep_bounds:
+            args.usage_error("--check 는 입력, --out, --manifest, --rename-map, --group-page, --keep-bounds 와 같이 쓰지 않습니다")
         return check(Path(args.check), gutter=args.gutter, max_bytes=args.max_bytes)
     if not args.inputs or not args.out:
         args.usage_error("입력과 --out 이 필요합니다 (검사만 하려면 --check)")
@@ -248,9 +250,12 @@ def _pixels(source: inputs.Source, batch: Batch) -> np.ndarray:
     return pixels
 
 
-def _trimmed(name: str, image: np.ndarray, **more) -> Sprite:
-    """Crop to alpha > 0; the anchor is the bottom centre of the uncropped picture."""
+def _trimmed(name: str, image: np.ndarray, keep_bounds: bool = False, **more) -> Sprite:
+    """Crop to alpha > 0 (with keep_bounds the whole canvas, margins included); the anchor is the bottom
+    centre of the uncropped picture."""
     oh, ow = image.shape[:2]
+    if keep_bounds:  # the canvas is the sprite: nothing to put back, so ow/oh as is and ox/oy 0
+        return Sprite(name, image, ow, oh, 0, 0, ow / 2, oh, **more)
     ys, xs = np.nonzero(image[..., 3])
     if len(ys):
         left, top, right, bottom = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
@@ -259,11 +264,11 @@ def _trimmed(name: str, image: np.ndarray, **more) -> Sprite:
     return Sprite(name, image[top:bottom, left:right], ow, oh, left, top, ow / 2 - left, oh - top, **more)
 
 
-def _add_loose(source: inputs.Source, batch: Batch) -> None:
+def _add_loose(source: inputs.Source, batch: Batch, keep_bounds: bool = False) -> None:
     pixels, stem = _pixels(source, batch), Path(source.name).stem
     strip = STRIP_NAME.match(stem)
     if not strip:
-        batch.sprites.append(_trimmed(stem, pixels))
+        batch.sprites.append(_trimmed(stem, pixels, keep_bounds))
         return
     group, count, width = strip["group"], int(strip["count"]), pixels.shape[1]
     if count < 1 or width % count:
@@ -271,7 +276,7 @@ def _add_loose(source: inputs.Source, batch: Batch) -> None:
                            "파일 이름의 장수나 그림 폭을 고치세요.")
     step = width // count
     _claim_group(group, batch)
-    batch.sprites += [_trimmed(f"{group}/{i}", pixels[:, i * step:(i + 1) * step], group=group, index=i)
+    batch.sprites += [_trimmed(f"{group}/{i}", pixels[:, i * step:(i + 1) * step], keep_bounds, group=group, index=i)
                       for i in range(count)]
 
 
@@ -293,7 +298,7 @@ def _regions(entries, w: int, h: int, where: str) -> list[dict]:
     return kept
 
 
-def _add_frames(path: Path, batch: Batch) -> None:
+def _add_frames(path: Path, batch: Batch, keep_bounds: bool = False) -> None:
     data = read_json(path)
     if data.get("generator") != manifest.GENERATOR or data.get("kind") != "frames" or data.get("schema") != 1:
         raise NatjangError("bad_frames_json", f"{path.name}: natjang이 만든 frames.json(schema 1)이 아닙니다.",
@@ -328,9 +333,19 @@ def _add_frames(path: Path, batch: Batch) -> None:
         if pixels.shape[:2] != (h, w):
             raise NatjangError("frame_size_mismatch", f"{where}: 기록은 {w}x{h}, 파일은 "
                                f"{pixels.shape[1]}x{pixels.shape[0]}입니다.", "process 를 다시 실행하세요.")
-        added.append(Sprite(frame["name"], pixels, frame["ow"], frame["oh"], frame["ox"], frame["oy"],
-                            frame["ax"], frame["by"], frame.get("group") or None, frame.get("index", 0),
-                            _regions(frame.get("regions") or [], w, h, where)))
+        ox, oy, ow, oh, ax, by = frame["ox"], frame["oy"], frame["ow"], frame["oh"], frame["ax"], frame["by"]
+        regions = _regions(frame.get("regions") or [], w, h, where)
+        if keep_bounds:  # put the cropped frame back into its cell: that full ow x oh canvas is the sprite
+            if ox < 0 or oy < 0 or ox + w > ow or oy + h > oh:
+                raise NatjangError("bad_frames_json", f"{where}: 자른 그림 {w}x{h}이(가) 원래 칸 {ow}x{oh}의 "
+                                   f"({ox},{oy}) 밖으로 나갑니다.", "process 를 다시 실행하세요.")
+            canvas = np.zeros((oh, ow, 4), np.uint8)
+            canvas[oy:oy + h, ox:ox + w] = pixels
+            pixels, ax, by = canvas, ax + ox, by + oy
+            regions = [{**r, "box": [r["box"][0] + ox, r["box"][1] + oy, r["box"][2], r["box"][3]]} for r in regions]
+            ox = oy = 0
+        added.append(Sprite(frame["name"], pixels, ow, oh, ox, oy, ax, by, frame.get("group") or None,
+                            frame.get("index", 0), regions))
     for group in dict.fromkeys(s.group for s in added if s.group):
         _claim_group(group, batch)
         order = [s.index for s in added if s.group == group]
@@ -355,7 +370,7 @@ def _say_ignored(folder: Path, batch: Batch) -> None:
             next_action="묶으려면 그 파일을 입력에 따로 적으세요."))
 
 
-def gather(paths) -> Batch:
+def gather(paths, keep_bounds: bool = False) -> Batch:
     batch = Batch()
     for path in map(Path, paths):
         if path.is_dir():
@@ -364,14 +379,14 @@ def gather(paths) -> Batch:
             listed = [path] if path.name.endswith(".json") else []
         if listed:
             for item in listed:
-                _add_frames(item, batch)
+                _add_frames(item, batch, keep_bounds)
             if path.is_dir():
                 _say_ignored(path, batch)
             continue
         if path.is_file() and path.suffix.lower() not in inputs.SUFFIXES:
             raise NatjangError("bad_input", f"묶을 수 없는 입력입니다: {path.name}", "PNG, 무손실 WebP, *.frames.json, 폴더를 넣으세요.")
         for source in inputs.collect(path, max_files=1 << 31, max_bytes=1 << 50):
-            _add_loose(source, batch)
+            _add_loose(source, batch, keep_bounds)
     if not batch.sprites:
         raise NatjangError("input_empty", "묶을 스프라이트가 없습니다.", "입력을 확인하세요.")
     seen: set[str] = set()
@@ -690,7 +705,7 @@ def build(args) -> dict:
     if manifest_path.parent.resolve() != out.parent.resolve():
         args.usage_error("--manifest 는 --out 과 같은 폴더여야 합니다")
     gutter = int(limits.ATLAS_GUTTER.value) if args.gutter is None else args.gutter
-    batch = gather(args.inputs)
+    batch = gather(args.inputs, keep_bounds=args.keep_bounds)
     if args.rename_map:
         _rename(batch, Path(args.rename_map))
     findings = batch.findings
